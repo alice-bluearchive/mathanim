@@ -1,0 +1,31 @@
+# 构建产物
+build*/
+install*/
+out/
+cmake-build-*/
+
+# 示例输出
+output/
+*.apng
+*.mp4
+*.png
+!third_party/**/*.png
+
+# 临时
+tmp/
+*.obj
+*.o
+*.a
+*.dll
+*.exe
+*.pdb
+*.ilk
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+
+# 工作区元数据（WorkBuddy 内部笔记）
+.workbuddy/
+*.miora

@@ -1,0 +1,138 @@
+#pragma once
+
+#include <memory>
+
+#include "mathanim/mobject.hpp"
+
+namespace mathanim {
+
+// ---------------------------------------------------------------------------
+// 基础几何图元（阶段 1）
+// 所有图元都是 PathMobject：内部保存一条折线，渲染时按需填充 / 描边。
+// ---------------------------------------------------------------------------
+
+class MATHANIM_API Circle : public PathMobject {
+public:
+    explicit Circle(float radius = 1.0f, int segments = 72);
+
+    float radius() const { return radius_; }
+    void set_radius(float r);
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void rebuild();
+    float radius_;
+    int segments_;
+};
+
+class MATHANIM_API Square : public PathMobject {
+public:
+    explicit Square(float side = 1.0f);
+
+    float side() const { return side_; }
+    void set_side(float s);
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void rebuild();
+    float side_;
+};
+
+class MATHANIM_API Rectangle : public PathMobject {
+public:
+    Rectangle(float width = 1.0f, float height = 1.0f);
+
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void rebuild();
+    float width_;
+    float height_;
+};
+
+class MATHANIM_API Line : public PathMobject {
+public:
+    Line(const Vec2& start, const Vec2& end);
+
+    const Vec2& start() const { return start_; }
+    const Vec2& end() const { return end_; }
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    Vec2 start_;
+    Vec2 end_;
+};
+
+class MATHANIM_API Arrow : public PathMobject {
+public:
+    Arrow(const Vec2& start, const Vec2& end, float head_length = 0.25f,
+          float head_width = 0.16f);
+
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    Vec2 start_;
+    Vec2 end_;
+    float head_length_;
+    float head_width_;
+};
+
+class MATHANIM_API Dot : public PathMobject {
+public:
+    explicit Dot(float radius = 0.08f, int segments = 24);
+
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    float radius_;
+    int segments_;
+};
+
+class MATHANIM_API Arc : public PathMobject {
+public:
+    Arc(float radius = 1.0f, float start_angle = 0.0f, float sweep = PI, int segments = 48);
+
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void rebuild();
+    float radius_;
+    float start_angle_;
+    float sweep_;
+    int segments_;
+};
+
+/// 花括号标注：连接 start 与 end 的大括号（up=true 时向连线逆时针 90° 一侧鼓出）
+///
+/// 用描边画（fill=false），端点贴着 start / end，中间是尖端；
+/// `label_point()` 给出尖端外侧的位置，用来摆标注文字。
+class MATHANIM_API Brace : public PathMobject {
+public:
+    Brace(const Vec2& start, const Vec2& end, float height = 0.34f, bool up = true,
+          const Color& color = WHITE, float width = 0.04f);
+
+    /// 尖端（指向被标注一侧）再往外 pad 的位置；已算上对象的位置 / 缩放 / 旋转
+    Vec2 label_point(float pad = 0.18f) const;
+
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    Vec2 start_, end_;
+    float height_;
+    bool up_;
+    Vec2 local_tip_{0.0f, 0.0f};     ///< 尖端（对象变换前的局部坐标）
+    Vec2 local_normal_{0.0f, 1.0f};  ///< 鼓出方向的单位法向（局部）
+};
+
+/// 便捷工厂：返回可链式调用的句柄（方案 §1.3 的用户 API）
+MATHANIM_API MobjectHandle make_circle(float radius = 1.0f);
+MATHANIM_API MobjectHandle make_square(float side = 1.0f);
+MATHANIM_API MobjectHandle make_rectangle(float width = 1.0f, float height = 1.0f);
+MATHANIM_API MobjectHandle make_line(const Vec2& start, const Vec2& end);
+MATHANIM_API MobjectHandle make_arrow(const Vec2& start, const Vec2& end);
+MATHANIM_API MobjectHandle make_dot(float radius = 0.08f);
+MATHANIM_API MobjectHandle make_brace(const Vec2& start, const Vec2& end, float height = 0.34f,
+                                      bool up = true, const Color& color = WHITE,
+                                      float width = 0.04f);
+
+}  // namespace mathanim

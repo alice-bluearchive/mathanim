@@ -1,0 +1,16 @@
+#pragma once
+
+// 由 CMake 从 version.hpp.in 生成，请勿手工修改
+
+#define MATHANIM_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define MATHANIM_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define MATHANIM_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define MATHANIM_VERSION_STRING "@PROJECT_VERSION@"
+
+namespace mathanim {
+
+inline const char* version() { return MATHANIM_VERSION_STRING; }
+
+inline const char* version_info() { return "mathanim " MATHANIM_VERSION_STRING; }
+
+}  // namespace mathanim

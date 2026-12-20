@@ -1,0 +1,71 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+include("${CMAKE_CURRENT_LIST_DIR}/mathanimTargets.cmake")
+
+# 字体目录
+#
+# 随库安装的 KaTeX 字体在 <prefix>/share/mathanim/fonts。把它写进目标的
+# 使用属性后，下游编译时就会带上 -DMATHANIM_FONT_PATH="..."，运行时
+# 便能直接定位到字体（否则会退到系统字体，∑/√ 之类的符号就缺了）。
+#
+# 注意：mathanimTargets.cmake 结尾会 unset(_IMPORT_PREFIX)，
+# 所以这里用 @PACKAGE_INIT@ 提供的 PACKAGE_PREFIX_DIR。
+set(_mathanim_font_dir "${PACKAGE_PREFIX_DIR}/@MATHANIM_FONT_INSTALL_DIR@")
+if(EXISTS "${_mathanim_font_dir}")
+    foreach(_mathanim_target mathanim::mathanim_static mathanim::mathanim_shared)
+        if(TARGET ${_mathanim_target})
+            set_property(TARGET ${_mathanim_target} APPEND PROPERTY
+                INTERFACE_COMPILE_DEFINITIONS
+                "MATHANIM_FONT_PATH=\"${_mathanim_font_dir}\"")
+        endif()
+    endforeach()
+endif()
+unset(_mathanim_font_dir)
+
+# 统一的入口：下游只需要 link mathanim::mathanim
+if(NOT TARGET mathanim::mathanim)
+    add_library(mathanim::mathanim INTERFACE IMPORTED)
+    set_target_properties(mathanim::mathanim PROPERTIES
+        INTERFACE_LINK_LIBRARIES mathanim::mathanim_static)
+endif()
+
+# Windows：把 libmathanim.dll 复制到使用者可执行文件旁边
+#
+# Windows 的 DLL 搜索路径里没有"库所在目录"，动态链接的下游程序不加这步
+# 就会在运行时报"找不到 mathanim.dll"。这里延迟到目录末尾统一处理，
+# 这样使用者只要正常链接 mathanim::mathanim_shared 就能直接跑。
+function(_mathanim_stage_runtime_dll consumer_dir)
+    if(NOT WIN32 OR NOT TARGET mathanim::mathanim_shared)
+        return()
+    endif()
+    # 用目录属性取目标列表：延迟调用时 CMAKE_TARGETS 变量还看不到新目标
+    get_property(_targets DIRECTORY "${consumer_dir}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_t IN LISTS _targets)
+        get_target_property(_type ${_t} TYPE)
+        if(NOT _type STREQUAL "EXECUTABLE")
+            continue()
+        endif()
+        get_target_property(_libs ${_t} LINK_LIBRARIES)
+        if(NOT _libs)
+            continue()
+        endif()
+        foreach(_l IN LISTS _libs)
+            if(_l STREQUAL "mathanim::mathanim_shared")
+                add_custom_command(TARGET ${_t} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "$<TARGET_FILE:mathanim::mathanim_shared>"
+                        "$<TARGET_FILE_DIR:${_t}>"
+                    VERBATIM)
+            endif()
+        endforeach()
+    endforeach()
+endfunction()
+
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+    cmake_language(DEFER DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        CALL _mathanim_stage_runtime_dll "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
+check_required_components(mathanim)

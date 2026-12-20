@@ -1,0 +1,489 @@
+#include "mathanim/canvas.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "mathanim/png.hpp"
+
+namespace mathanim {
+
+namespace {
+constexpr int kSubSamples = 4;  // 每个像素行 4 条子扫描线（垂直抗锯齿）
+}
+
+Canvas::Canvas(int width, int height, const Color& background)
+    : width_(width), height_(height) {
+    pixels_.assign(static_cast<std::size_t>(width_) * height_ * 4, 0);
+    coverage_.assign(static_cast<std::size_t>(width_) * height_, 0.0f);
+    clear(background);
+    set_viewport(center_, world_width_);
+}
+
+void Canvas::clear(const Color& background) {
+    const auto r = static_cast<std::uint8_t>(std::clamp(background.r, 0.0f, 1.0f) * 255.0f);
+    const auto g = static_cast<std::uint8_t>(std::clamp(background.g, 0.0f, 1.0f) * 255.0f);
+    const auto b = static_cast<std::uint8_t>(std::clamp(background.b, 0.0f, 1.0f) * 255.0f);
+    const auto a = static_cast<std::uint8_t>(std::clamp(background.a, 0.0f, 1.0f) * 255.0f);
+    for (std::size_t i = 0; i < pixels_.size(); i += 4) {
+        pixels_[i + 0] = r;
+        pixels_[i + 1] = g;
+        pixels_[i + 2] = b;
+        pixels_[i + 3] = a;
+    }
+}
+
+void Canvas::set_viewport(const Vec2& center, float world_width) {
+    center_ = center;
+    world_width_ = world_width > 1e-6f ? world_width : 1.0f;
+    px_per_unit_ = static_cast<float>(width_) / world_width_;
+}
+
+Vec2 Canvas::world_to_pixel(const Vec2& p) const {
+    return Vec2{(p.x - center_.x) * px_per_unit_ + static_cast<float>(width_) * 0.5f,
+                static_cast<float>(height_) * 0.5f - (p.y - center_.y) * px_per_unit_};
+}
+
+Vec2 Canvas::pixel_to_world(const Vec2& p) const {
+    return Vec2{(p.x - static_cast<float>(width_) * 0.5f) / px_per_unit_ + center_.x,
+                (static_cast<float>(height_) * 0.5f - p.y) / px_per_unit_ + center_.y};
+}
+
+namespace {
+
+/// 取路径的前 fraction 部分（按弧长），用于"逐渐画出"的动画
+std::vector<Vec2> partial_path(const std::vector<Vec2>& points, float fraction) {
+    if (points.size() < 2 || fraction >= 1.0f) return points;
+    if (fraction <= 0.0f) return {};
+
+    float total = 0.0f;
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        total += (points[i] - points[i - 1]).length();
+    }
+    const float target = total * fraction;
+
+    std::vector<Vec2> out;
+    out.push_back(points.front());
+    float acc = 0.0f;
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        const float seg = (points[i] - points[i - 1]).length();
+        if (acc + seg >= target) {
+            const float t = seg > 1e-9f ? (target - acc) / seg : 0.0f;
+            out.push_back(lerp(points[i - 1], points[i], t));
+            return out;
+        }
+        acc += seg;
+        out.push_back(points[i]);
+    }
+    return out;
+}
+
+}  // namespace
+
+namespace {
+
+/// 像素包围盒 → 画布内的整数矩形（外扩 1 像素留给抗锯齿边缘）；完全落在画布外返回 false
+bool clip_bounds(float min_x, float min_y, float max_x, float max_y, int width, int height,
+                 int& x0, int& y0, int& x1, int& y1) {
+    x0 = static_cast<int>(std::floor(min_x)) - 1;
+    y0 = static_cast<int>(std::floor(min_y)) - 1;
+    x1 = static_cast<int>(std::ceil(max_x)) + 1;
+    y1 = static_cast<int>(std::ceil(max_y)) + 1;
+    if (x1 < 0 || y1 < 0 || x0 >= width || y0 >= height) return false;
+    x0 = std::max(0, x0);
+    y0 = std::max(0, y0);
+    x1 = std::min(width - 1, x1);
+    y1 = std::min(height - 1, y1);
+    return x0 <= x1 && y0 <= y1;
+}
+
+/// 只清矩形内的覆盖率缓冲（不再每次整幅 memset）
+void clear_rect(std::vector<float>& coverage, int width, int x0, int y0, int x1, int y1) {
+    for (int y = y0; y <= y1; ++y) {
+        float* row = coverage.data() + static_cast<std::size_t>(y) * width;
+        std::fill(row + x0, row + x1 + 1, 0.0f);
+    }
+}
+
+}  // namespace
+
+void Canvas::rasterize(const std::vector<Vec2>& pixel_pts, float* coverage, bool additive) const {
+    if (pixel_pts.size() < 3) return;
+
+    float min_x = pixel_pts[0].x, max_x = pixel_pts[0].x;
+    float min_y = pixel_pts[0].y, max_y = pixel_pts[0].y;
+    for (const Vec2& p : pixel_pts) {
+        min_x = std::min(min_x, p.x);
+        max_x = std::max(max_x, p.x);
+        min_y = std::min(min_y, p.y);
+        max_y = std::max(max_y, p.y);
+    }
+    const int y0 = std::max(0, static_cast<int>(std::floor(min_y)));
+    const int y1 = std::min(height_ - 1, static_cast<int>(std::ceil(max_y)));
+    if (y0 > y1) return;
+
+    std::vector<float> crossings;
+    crossings.reserve(pixel_pts.size());
+
+    for (int y = y0; y <= y1; ++y) {
+        for (int s = 0; s < kSubSamples; ++s) {
+            const float sy = static_cast<float>(y) + (static_cast<float>(s) + 0.5f) /
+                                                        static_cast<float>(kSubSamples);
+            crossings.clear();
+            for (std::size_t i = 0; i < pixel_pts.size(); ++i) {
+                const Vec2& a = pixel_pts[i];
+                const Vec2& b = pixel_pts[(i + 1) % pixel_pts.size()];
+                if ((a.y <= sy && b.y > sy) || (b.y <= sy && a.y > sy)) {
+                    const float t = (sy - a.y) / (b.y - a.y);
+                    crossings.push_back(a.x + t * (b.x - a.x));
+                }
+            }
+            if (crossings.size() < 2) continue;
+            std::sort(crossings.begin(), crossings.end());
+
+            for (std::size_t k = 0; k + 1 < crossings.size(); k += 2) {
+                float xa = crossings[k];
+                float xb = crossings[k + 1];
+                xa = std::max(xa, 0.0f);
+                xb = std::min(xb, static_cast<float>(width_));
+                if (xb <= xa) continue;
+
+                const int ia = static_cast<int>(std::floor(xa));
+                int ib = static_cast<int>(std::floor(xb - 1e-6f));
+                if (ib < ia) ib = ia;
+                if (ia >= width_) continue;
+                if (ib >= width_) ib = width_ - 1;
+
+                const float inv_k = 1.0f / static_cast<float>(kSubSamples);
+                auto add = [&](int px, float value) {
+                    if (px < 0 || px >= width_) return;
+                    const float v = value * inv_k;
+                    float& c = coverage[static_cast<std::size_t>(y) * width_ + px];
+                    c = additive ? (c + v) : std::max(c, v);
+                };
+
+                if (ia == ib) {
+                    add(ia, xb - xa);
+                } else {
+                    add(ia, static_cast<float>(ia + 1) - xa);
+                    for (int px = ia + 1; px < ib; ++px) add(px, 1.0f);
+                    add(ib, xb - static_cast<float>(ib));
+                }
+            }
+        }
+    }
+}
+
+void Canvas::rasterize_multi(const std::vector<std::vector<Vec2>>& pixel_contours,
+                              float* coverage) const {
+    if (pixel_contours.empty()) return;
+
+    // 所有轮廓的包围盒
+    float min_x = pixel_contours[0][0].x, max_x = pixel_contours[0][0].x;
+    float min_y = pixel_contours[0][0].y, max_y = pixel_contours[0][0].y;
+    for (const auto& contour : pixel_contours) {
+        for (const Vec2& p : contour) {
+            min_x = std::min(min_x, p.x);
+            max_x = std::max(max_x, p.x);
+            min_y = std::min(min_y, p.y);
+            max_y = std::max(max_y, p.y);
+        }
+    }
+    const int y0 = std::max(0, static_cast<int>(std::floor(min_y)));
+    const int y1 = std::min(height_ - 1, static_cast<int>(std::ceil(max_y)));
+    if (y0 > y1) return;
+
+    std::vector<float> crossings;
+    for (int y = y0; y <= y1; ++y) {
+        for (int s = 0; s < kSubSamples; ++s) {
+            const float sy = static_cast<float>(y) + (static_cast<float>(s) + 0.5f) /
+                                                        static_cast<float>(kSubSamples);
+            crossings.clear();
+            // 整组轮廓的交点一起收集 → 偶奇规则天然挖出孔洞
+            for (const auto& contour : pixel_contours) {
+                const std::size_t n = contour.size();
+                if (n < 2) continue;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const Vec2& a = contour[i];
+                    const Vec2& b = contour[(i + 1) % n];
+                    if ((a.y <= sy && b.y > sy) || (b.y <= sy && a.y > sy)) {
+                        const float t = (sy - a.y) / (b.y - a.y);
+                        crossings.push_back(a.x + t * (b.x - a.x));
+                    }
+                }
+            }
+            if (crossings.size() < 2) continue;
+            std::sort(crossings.begin(), crossings.end());
+
+            for (std::size_t k = 0; k + 1 < crossings.size(); k += 2) {
+                float xa = crossings[k];
+                float xb = crossings[k + 1];
+                xa = std::max(xa, 0.0f);
+                xb = std::min(xb, static_cast<float>(width_));
+                if (xb <= xa) continue;
+
+                const int ia = static_cast<int>(std::floor(xa));
+                int ib = static_cast<int>(std::floor(xb - 1e-6f));
+                if (ib < ia) ib = ia;
+                if (ia >= width_) continue;
+                if (ib >= width_) ib = width_ - 1;
+
+                const float inv_k = 1.0f / static_cast<float>(kSubSamples);
+                auto add = [&](int px, float value) {
+                    if (px < 0 || px >= width_) return;
+                    const float v = value * inv_k;
+                    float& c = coverage[static_cast<std::size_t>(y) * width_ + px];
+                    c = std::min(1.0f, c + v);
+                };
+
+                if (ia == ib) {
+                    add(ia, xb - xa);
+                } else {
+                    add(ia, static_cast<float>(ia + 1) - xa);
+                    for (int px = ia + 1; px < ib; ++px) add(px, 1.0f);
+                    add(ib, xb - static_cast<float>(ib));
+                }
+            }
+        }
+    }
+}
+
+void Canvas::fill_contours(const ContourGroup& contours, const Color& color) {
+    std::vector<std::vector<Vec2>> px;
+    px.reserve(contours.size());
+    for (const auto& contour : contours) {
+        if (contour.size() < 3) continue;
+        std::vector<Vec2> p;
+        p.reserve(contour.size());
+        for (const Vec2& q : contour) p.push_back(world_to_pixel(q));
+        px.push_back(std::move(p));
+    }
+    if (px.empty()) return;
+
+    // 只清空 / 只合成这些轮廓实际覆盖的像素矩形。
+    // 以前每次调用都整幅 memset + 全画布扫描：一张 1000+ 字形的海报
+    // （1400×2100）每帧要约 30 亿次像素操作，慢到 6 秒/帧；字形实际只占
+    // 几十×几十像素，改成按包围盒处理后结果逐像素一致、速度提升两个数量级。
+    float min_x = px[0][0].x, max_x = min_x;
+    float min_y = px[0][0].y, max_y = min_y;
+    for (const auto& contour : px) {
+        for (const Vec2& p : contour) {
+            min_x = std::min(min_x, p.x);
+            max_x = std::max(max_x, p.x);
+            min_y = std::min(min_y, p.y);
+            max_y = std::max(max_y, p.y);
+        }
+    }
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    if (!clip_bounds(min_x, min_y, max_x, max_y, width_, height_, x0, y0, x1, y1)) return;
+
+    clear_rect(coverage_, width_, x0, y0, x1, y1);
+    rasterize_multi(px, coverage_.data());
+    composite(coverage_.data(), color, x0, y0, x1, y1);
+}
+
+void Canvas::composite(const float* coverage, const Color& color, int x0, int y0, int x1, int y1) {
+    const float alpha_scale = std::clamp(color.a, 0.0f, 1.0f);
+    if (alpha_scale <= 0.0f) return;
+
+    const auto sr = static_cast<int>(std::clamp(color.r, 0.0f, 1.0f) * 255.0f + 0.5f);
+    const auto sg = static_cast<int>(std::clamp(color.g, 0.0f, 1.0f) * 255.0f + 0.5f);
+    const auto sb = static_cast<int>(std::clamp(color.b, 0.0f, 1.0f) * 255.0f + 0.5f);
+
+    for (int y = y0; y <= y1; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            const float c = coverage[static_cast<std::size_t>(y) * width_ + x];
+            if (c <= 0.001f) continue;
+            const float a = std::min(1.0f, c) * alpha_scale;
+            const std::size_t idx = (static_cast<std::size_t>(y) * width_ + x) * 4;
+            const float inv = 1.0f - a;
+            pixels_[idx + 0] = static_cast<std::uint8_t>(
+                std::clamp(sr * a + pixels_[idx + 0] * inv, 0.0f, 255.0f));
+            pixels_[idx + 1] = static_cast<std::uint8_t>(
+                std::clamp(sg * a + pixels_[idx + 1] * inv, 0.0f, 255.0f));
+            pixels_[idx + 2] = static_cast<std::uint8_t>(
+                std::clamp(sb * a + pixels_[idx + 2] * inv, 0.0f, 255.0f));
+            pixels_[idx + 3] = 255;
+        }
+    }
+}
+
+void Canvas::fill_polygon(const std::vector<Vec2>& pts, const Color& color) {
+    if (pts.size() < 3) return;
+
+    std::vector<Vec2> px;
+    px.reserve(pts.size());
+    for (const Vec2& p : pts) px.push_back(world_to_pixel(p));
+
+    float min_x = px[0].x, max_x = px[0].x;
+    float min_y = px[0].y, max_y = px[0].y;
+    for (const Vec2& p : px) {
+        min_x = std::min(min_x, p.x);
+        max_x = std::max(max_x, p.x);
+        min_y = std::min(min_y, p.y);
+        max_y = std::max(max_y, p.y);
+    }
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    if (!clip_bounds(min_x, min_y, max_x, max_y, width_, height_, x0, y0, x1, y1)) return;
+
+    clear_rect(coverage_, width_, x0, y0, x1, y1);
+    rasterize(px, coverage_.data(), true);
+    composite(coverage_.data(), color, x0, y0, x1, y1);
+}
+
+void Canvas::stroke_path(const std::vector<Vec2>& pts, float width, const Color& color,
+                          bool closed) {
+    if (pts.size() < 2 || width <= 0.0f) return;
+
+    const float half = width * 0.5f;
+
+    // 包围盒：整条折线的像素范围 + 半个线宽（外扩后只用合成这一块）
+    float min_x = 1e30f, max_x = -1e30f;
+    float min_y = 1e30f, max_y = -1e30f;
+    for (const Vec2& p : pts) {
+        const Vec2 q = world_to_pixel(p);
+        min_x = std::min(min_x, q.x);
+        max_x = std::max(max_x, q.x);
+        min_y = std::min(min_y, q.y);
+        max_y = std::max(max_y, q.y);
+    }
+    const float pad = half * px_per_unit_ + 1.0f;
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    if (!clip_bounds(min_x - pad, min_y - pad, max_x + pad, max_y + pad, width_, height_, x0, y0,
+                     x1, y1)) {
+        return;
+    }
+
+    clear_rect(coverage_, width_, x0, y0, x1, y1);
+
+    const std::size_t n = pts.size();
+    const std::size_t seg_count = closed ? n : n - 1;
+    for (std::size_t i = 0; i < seg_count; ++i) {
+        const Vec2& a = pts[i];
+        const Vec2& b = pts[(i + 1) % n];
+        const Vec2 delta = b - a;
+        const float len = delta.length();
+        if (len < 1e-6f) continue;
+        const Vec2 dir = delta / len;
+        const Vec2 normal = dir.perp() * half;
+
+        std::vector<Vec2> quad = {world_to_pixel(a + normal), world_to_pixel(b + normal),
+                                  world_to_pixel(b - normal), world_to_pixel(a - normal)};
+        rasterize(quad, coverage_.data(), true);
+    }
+
+    composite(coverage_.data(), color, x0, y0, x1, y1);
+}
+
+void Canvas::draw_mobject(const Mobject& m) {
+    draw_object(m, Vec2{0.0f, 0.0f}, 1.0f, 0.0f, 1.0f);
+}
+
+void Canvas::draw_object(const Mobject& m, const Vec2& parent_pos, float parent_scale,
+                         float parent_angle, float parent_opacity) {
+    // 组合体的不透明度向下传递：整组 FadeIn/FadeOut（或 Create 时的淡入）才能作用于子对象
+    const float opacity = m.opacity() * parent_opacity;
+    if (opacity <= 0.001f) return;
+
+    // 父变换 ∘ 自身变换
+    const float pc = std::cos(parent_angle);
+    const float ps = std::sin(parent_angle);
+    const Vec2 scaled_parent_pos{parent_pos.x * parent_scale, parent_pos.y * parent_scale};
+    const Vec2 rotated_parent_pos{scaled_parent_pos.x * pc - scaled_parent_pos.y * ps,
+                                  scaled_parent_pos.x * ps + scaled_parent_pos.y * pc};
+    const Vec2 effective_pos = rotated_parent_pos + m.position();
+
+    const float scale = parent_scale * m.scale_factor();
+    const float angle = parent_angle + m.rotation();
+    const float c = std::cos(angle);
+    const float s = std::sin(angle);
+    auto to_world = [&](const Vec2& p) {
+        const Vec2 scaled{p.x * scale, p.y * scale};
+        return Vec2{scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c} + effective_pos;
+    };
+
+    std::vector<Vec2> pts;
+    pts.reserve(m.points().size());
+    for (const Vec2& p : m.points()) pts.push_back(to_world(p));
+
+    const float progress = m.draw_progress();
+    const bool drawing = progress < 0.999f;
+
+    // 轮廓组（文字字形等）：每组内部 even-odd 填充，组间互不影响
+    const std::vector<ContourGroup> groups = m.fill_groups();
+    if (!groups.empty()) {
+        for (const auto& group : groups) {
+            ContourGroup gp;
+            gp.reserve(group.size());
+            for (const auto& contour : group) {
+                std::vector<Vec2> cp;
+                cp.reserve(contour.size());
+                for (const Vec2& q : contour) cp.push_back(to_world(q));
+                gp.push_back(std::move(cp));
+            }
+            if (gp.empty()) continue;
+            Color fill_color = m.color();
+            fill_color.a = fill_color.a * opacity;
+            fill_contours(gp, fill_color);
+        }
+        // 轮廓组对象（文字）不再走下面的折线描边分支
+        for (const auto& child : m.children()) {
+            if (child) draw_object(*child, effective_pos, scale, angle, opacity);
+        }
+        return;
+    }
+
+    if (m.filled() && !drawing) {
+        Color fill_color = m.color();
+        fill_color.a = fill_color.a * opacity;
+        fill_polygon(pts, fill_color);
+    }
+
+    if (m.stroke_width() > 0.0f || drawing) {
+        Color stroke_color = m.stroke_width() > 0.0f ? m.stroke_color() : m.color();
+        stroke_color.a = stroke_color.a * opacity;
+        const float stroke_w =
+            m.stroke_width() > 0.0f ? m.stroke_width() : std::max(0.015f, 0.01f);
+        stroke_path(drawing ? partial_path(pts, progress) : pts, stroke_w, stroke_color, true);
+    }
+
+    // 附加子路径（例如箭头头部）
+    for (const auto& sub : m.extra_paths()) {
+        std::vector<Vec2> sp;
+        sp.reserve(sub.size());
+        for (const Vec2& p : sub) sp.push_back(to_world(p));
+        if (sp.size() < 2) continue;
+        Color stroke_color = m.stroke_width() > 0.0f ? m.stroke_color() : m.color();
+        stroke_color.a = stroke_color.a * opacity;
+        stroke_path(sp, std::max(m.stroke_width(), 0.015f), stroke_color, false);
+    }
+
+    for (const auto& child : m.children()) {
+        if (child) draw_object(*child, effective_pos, scale, angle, opacity);
+    }
+}
+
+std::vector<std::uint8_t> Canvas::to_png_bytes() const {
+    std::vector<std::uint8_t> rgb(static_cast<std::size_t>(width_) * height_ * 3);
+    for (std::size_t i = 0, j = 0; i < pixels_.size(); i += 4, j += 3) {
+        rgb[j + 0] = pixels_[i + 0];
+        rgb[j + 1] = pixels_[i + 1];
+        rgb[j + 2] = pixels_[i + 2];
+    }
+    return png::encode_png_rgb(rgb, width_, height_);
+}
+
+std::vector<std::uint8_t> Canvas::to_idat_zlib() const {
+    std::vector<std::uint8_t> rgb(static_cast<std::size_t>(width_) * height_ * 3);
+    for (std::size_t i = 0, j = 0; i < pixels_.size(); i += 4, j += 3) {
+        rgb[j + 0] = pixels_[i + 0];
+        rgb[j + 1] = pixels_[i + 1];
+        rgb[j + 2] = pixels_[i + 2];
+    }
+    return png::compress_scanlines(rgb, width_, height_);
+}
+
+bool Canvas::save_png(const std::string& path) const {
+    return png::write_file(path, to_png_bytes());
+}
+
+}  // namespace mathanim
