@@ -150,6 +150,47 @@ cmake --build build/downstream && ./build/downstream/downstream.exe
 
 > MinGW 下 `-lmathanim` 会优先命中导入库 `libmathanim.dll.a`；想强制静态链接用 `-l:libmathanim.a`。
 
+### Windows MSI 安装包
+
+顶层 `CMakeLists.txt` 末尾配了 CPack 的 **WIX** 生成器（WiX Toolset v4 .NET 工具），
+产物是 `dist/mathanim-0.1.0-win64.msi`（约 0.95 MB，未签名），默认装到 `C:\Program Files\mathanim`
+（64 位、per-machine）。
+
+安装内容：
+
+```
+bin/libmathanim.dll                          # 动态库
+lib/libmathanim.a, libmathanim.dll.a         # 静态库 / 导入库
+include/mathanim/*.hpp（+ math/、version.hpp）
+lib/cmake/mathanim/*.cmake                   # find_package(mathanim) 配置
+share/mathanim/fonts/*.ttf                   # KaTeX 字体
+share/doc/mathanim/README.md
+```
+
+安装 / 卸载（在 cmd 里执行；Git Bash 下要加 `MSYS_NO_PATHCONV=1`）：
+
+```
+msiexec /i mathanim-0.1.0-win64.msi           # 图形界面（可改安装目录）
+msiexec /i mathanim-0.1.0-win64.msi /qn       # 静默安装
+msiexec /x mathanim-0.1.0-win64.msi /qn       # 静默卸载（也可在"应用和功能"里卸载）
+```
+
+装完后下游照常 `find_package(mathanim REQUIRED)`，把 `CMAKE_PREFIX_PATH` 指到
+`C:/Program Files/mathanim`。`UpgradeCode` 是固定 GUID，以后新版本的 MSI 会自动替换旧版本。
+
+重新生成 MSI（需要 .NET SDK + WiX 4）：
+
+```bash
+dotnet tool install --tool-path E:/tools/wix wix --version 4.0.4
+export WIX="E:/tools/wix" WIX_EXTENSIONS="E:/tools/wix-ext"
+wix extension add --global WixToolset.UI.wixext/4.0.4     # 安装向导用的 UI 扩展
+cpack -G WIX --config build/CPackConfig.cmake -B dist      # 先 cmake --build build
+```
+
+`WIX_EXTENSIONS` 指定扩展缓存目录，避免写进 `C:\Users\<你>\.wix`；`dist/` 已被 `.gitignore` 忽略。
+许可证页目前是 CPack 的默认占位文本（"No license provided."），要正式授权文本时在
+`CMakeLists.txt` 里加 `set(CPACK_RESOURCE_FILE_LICENSE <文件>)` 再打包。
+
 ---
 
 ## 使用方式

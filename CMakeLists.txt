@@ -267,3 +267,30 @@ install(FILES
 
 # 字体随库一起安装
 install(FILES ${MATHANIM_FONT_FILES} DESTINATION ${MATHANIM_FONT_INSTALL_DIR})
+
+# README 跟着安装包一起分发
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/README.md
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/mathanim)
+
+# ---------------------------------------------------------------------------
+# ⑤ CPack 打包：Windows MSI（WiX Toolset v4 .NET 工具）
+#
+# 先装工具与 UI 扩展（见 README「Windows MSI 安装包」），再运行：
+#   cpack -G WIX --config build/CPackConfig.cmake -B dist
+# ---------------------------------------------------------------------------
+if(WIN32)
+    set(CPACK_GENERATOR "WIX")
+    set(CPACK_WIX_VERSION 4)
+    set(CPACK_PACKAGE_NAME "mathanim")
+    set(CPACK_PACKAGE_VENDOR "alice-bluearchive")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Zero-dependency C++ math animation library")
+    set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+    set(CPACK_PACKAGE_INSTALL_DIRECTORY "mathanim")
+    set(CPACK_PACKAGE_FILE_NAME "mathanim-${PROJECT_VERSION}-win64")
+    # 固定 UpgradeCode：以后的新版本 MSI 靠它升级/替换同一产品的旧版本
+    set(CPACK_WIX_UPGRADE_GUID "FE3B4F39-4FEE-4414-B8C2-4C2EC53C3061")
+    set(CPACK_WIX_ARCHITECTURE "x64")
+    set(CPACK_WIX_INSTALL_SCOPE "perMachine")
+endif()
+
+include(CPack)
