@@ -10,6 +10,12 @@ output/
 *.mp4
 *.png
 !third_party/**/*.png
+# docs/ 下的渲染预览要进仓库
+!docs/**/*.png
+!docs/**/*.mp4
+
+# 安装包产物
+dist/
 
 # 临时
 tmp/

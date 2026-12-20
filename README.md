@@ -26,6 +26,20 @@
 
 ---
 
+## 效果预览
+
+两张渲染产物（PNG 截图 + MP4 演示，存于 `docs/`，点击图片可看视频）：
+
+**一元二次方程求根公式的推导**（`examples/quadratic_formula.cpp`，960×540，10.57 s）
+
+<a href="docs/quadratic_formula.mp4"><img src="docs/quadratic_formula.png" width="640" alt="求根公式推导"></a>
+
+**LaTeX 语法速查表**（`examples/latex_syntax.cpp`，1400×2100，12.37 s，左列源码 / 右列排版结果）
+
+<a href="docs/latex_syntax.mp4"><img src="docs/latex_syntax.png" width="430" alt="LaTeX 语法速查表"></a>
+
+---
+
 ## 目录结构
 
 ```
@@ -58,6 +72,7 @@ mathanim/
 │       ├── vec.hpp             # Vec2T / Vec3T（header-only）
 │       └── matrix.hpp          # Mat4T（header-only）
 ├── src/                        # 编译进库的实现
+├── docs/                       # 预览图与演示视频（求根公式、LaTeX 语法速查表）
 ├── examples/                   # hello / circle_to_square / function_graph / math_text / quadratic_formula /
 │                               # latex_showcase / latex_syntax / matching_tex / number_line / curves_camera /
 │                               # space3d / surface3d / style_options
