@@ -527,6 +527,139 @@ void test_manim_syntax() {
     CHECK(scene4.timeline().animations().size() == 3u);
 }
 
+void test_manim_animations() {
+    std::printf("[manim animations]\n");
+    // ---- MoveAlongPath：弧长参数化（折线总长 4，(2,0) 是弧长中点）----
+    {
+        const std::vector<Vec2> path = {{0.0f, 0.0f}, {2.0f, 0.0f}, {2.0f, 2.0f}};
+        CHECK_NEAR(sample_polyline(path, 0.0f).x, 0.0, 1e-5);
+        CHECK_NEAR(sample_polyline(path, 0.25f).x, 1.0, 1e-5);
+        CHECK_NEAR(sample_polyline(path, 0.25f).y, 0.0, 1e-5);
+        CHECK_NEAR(sample_polyline(path, 0.5f).x, 2.0, 1e-5);
+        CHECK_NEAR(sample_polyline(path, 0.5f).y, 0.0, 1e-5);
+        CHECK_NEAR(sample_polyline(path, 0.75f).y, 1.0, 1e-5);
+        CHECK_NEAR(sample_polyline(path, 1.0f).y, 2.0, 1e-5);
+        CHECK((sample_polyline({}, 0.5f) == Vec2{0.0f, 0.0f}));
+
+        auto dot = make_dot(0.05f);
+        dot.move_to(Vec2{-1.0f, -1.0f});
+        MoveAlongPath move(dot, path, 2.0);
+        move.interpolate(0.0);
+        CHECK_NEAR(dot->position().x, 0.0, 1e-5);
+        CHECK_NEAR(dot->position().y, 0.0, 1e-5);
+        move.interpolate(0.25);
+        CHECK_NEAR(dot->position().x, 1.0, 1e-5);
+        move.interpolate(0.5);
+        CHECK_NEAR(dot->position().x, 2.0, 1e-5);
+        move.interpolate(0.5);
+        CHECK_NEAR(dot->position().x, 2.0, 1e-5);  // 幂等
+        move.interpolate(1.0);
+        CHECK_NEAR(dot->position().y, 2.0, 1e-5);
+
+        // 路径对象：取 world_points；对象移动后 recapture_start 跟上
+        auto line = std::make_shared<Line>(Vec2{0.0f, 0.0f}, Vec2{4.0f, 0.0f});
+        line->move_to(Vec2{0.0f, 3.0f});
+        auto d2 = make_dot(0.05f);
+        MoveAlongPath move2(d2, line, 1.0);
+        move2.interpolate(0.5);
+        CHECK_NEAR(d2->position().x, 2.0, 1e-4);
+        CHECK_NEAR(d2->position().y, 3.0, 1e-4);
+        line->move_to(Vec2{0.0f, -1.0f});
+        move2.recapture_start();
+        move2.interpolate(0.5);
+        CHECK_NEAR(d2->position().y, -1.0, 1e-4);
+    }
+
+    // ---- Indicate：0→1→0 脉冲，首尾精确复原 ----
+    {
+        auto c = make_circle(1.0f).set_color(WHITE);
+        Indicate ind(c, YELLOW, 1.2f, 1.0);
+        ind.interpolate(0.0);
+        CHECK_NEAR(c->scale_factor(), 1.0, 1e-6);
+        CHECK(c->color() == WHITE);
+        ind.interpolate(0.5);
+        CHECK_NEAR(c->scale_factor(), 1.2, 1e-5);
+        CHECK_NEAR(c->color().r, YELLOW.r, 1e-5);
+        CHECK_NEAR(c->color().g, YELLOW.g, 1e-5);
+        ind.interpolate(0.25);
+        CHECK(c->scale_factor() > 1.0f && c->scale_factor() < 1.2f);
+        ind.interpolate(1.0);
+        CHECK_NEAR(c->scale_factor(), 1.0, 1e-6);
+        CHECK(c->color() == WHITE);
+        ind.interpolate(0.5);
+        const float s1 = c->scale_factor();
+        ind.interpolate(0.5);
+        CHECK_NEAR(c->scale_factor(), s1, 1e-6);
+    }
+
+    // ---- Wiggle：衰减摆动 + 放大，绕原角度基准，首尾复原 ----
+    {
+        auto s = make_square(1.0f);
+        Wiggle wig(s, 1.1f, 10.0f * DEGREES, 4, 1.0);
+        wig.interpolate(0.0);
+        CHECK_NEAR(s->scale_factor(), 1.0, 1e-6);
+        CHECK_NEAR(s->rotation(), 0.0, 1e-6);
+        wig.interpolate(0.0625);  // sin(TAU*4*0.0625)=1
+        CHECK(s->rotation() > 1e-3f);
+        CHECK(s->scale_factor() > 1.0f);
+        wig.interpolate(1.0);
+        CHECK_NEAR(s->rotation(), 0.0, 1e-6);
+        CHECK_NEAR(s->scale_factor(), 1.0, 1e-6);
+        s->set_rotation(0.3f);
+        wig.recapture_start();
+        wig.interpolate(0.0625);  // 摆动峰值处
+        CHECK(std::fabs(s->rotation() - 0.3f) > 1e-4f);
+        wig.interpolate(1.0);
+        CHECK_NEAR(s->rotation(), 0.3, 1e-6);
+    }
+
+    // ---- GrowFromCenter：缩放 / 透明度 0→1，定义预状态 ----
+    {
+        auto c = make_circle(1.0f);
+        GrowFromCenter g(c, 1.0);
+        CHECK(g.defines_prestate());
+        g.interpolate(0.0);
+        CHECK_NEAR(c->scale_factor(), 0.0, 1e-6);
+        CHECK_NEAR(c->opacity(), 0.0, 1e-6);
+        g.interpolate(0.5);
+        CHECK_NEAR(c->scale_factor(), 0.5, 1e-6);
+        CHECK_NEAR(c->opacity(), 0.5, 1e-6);
+        g.interpolate(1.0);
+        CHECK_NEAR(c->scale_factor(), 1.0, 1e-6);
+        CHECK_NEAR(c->opacity(), 1.0, 1e-6);
+    }
+
+    // ---- 场景集成：Indicate 中途高亮、结束后颜色/缩放复原 ----
+    {
+        Scene scene(160, 120, 30);
+        auto c = make_circle(0.5f);
+        c->set_color(WHITE);
+        scene.add(c);
+        scene.play(FadeIn(c, 0.3));
+        scene.play(Indicate(c, YELLOW, 1.2f, 1.0));
+        CHECK_NEAR(scene.duration(), 1.3, 1e-6);
+        CHECK(scene.render_frame("build/test_out/indicate_mid.png", 0.8));
+        CHECK_NEAR(c->scale_factor(), 1.2, 0.02);
+        CHECK(c->color().r > 0.9f && c->color().g > 0.7f);
+        CHECK(scene.render_frame("build/test_out/indicate_end.png", 1.4));
+        CHECK_NEAR(c->scale_factor(), 1.0, 1e-4);
+        CHECK(c->color() == WHITE);
+    }
+
+    // ---- GrowFromCenter 预状态：动画开始前不可见（t=0 即起始）----
+    {
+        Scene scene(160, 120, 30);
+        auto c = make_circle(0.5f);
+        scene.add(c);
+        scene.play(GrowFromCenter(c, 0.5));
+        CHECK(scene.render_frame("build/test_out/grow_pre.png", 0.0));
+        CHECK_NEAR(c->opacity(), 0.0, 1e-4);
+        CHECK_NEAR(c->scale_factor(), 0.0, 1e-4);
+        CHECK(scene.render_frame("build/test_out/grow_mid.png", 0.25));
+        CHECK_NEAR(c->opacity(), 0.5, 0.03);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -544,5 +677,6 @@ int main() {
     test_chained_text_transform();
     test_matching_tex();
     test_manim_syntax();
+    test_manim_animations();
     return mathanim_test::summary("test_animation");
 }

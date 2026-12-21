@@ -122,6 +122,79 @@ private:
     float base_opacity_{1.0f};
 };
 
+/// 强调（Manim Indicate）：短暂放大并染成高亮色再复原（0→1→0 脉冲，可重复调用）
+class MATHANIM_API Indicate : public Animation {
+public:
+    explicit Indicate(MobjectPtr target, const Color& highlight = YELLOW,
+                      float scale_factor = 1.2f, double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+
+private:
+    void capture();
+    Color highlight_{YELLOW};
+    float scale_factor_{1.2f};
+    float base_scale_{1.0f};
+    Color base_color_{WHITE};
+    bool has_base_{false};
+};
+
+/// 晃动（Manim Wiggle）：绕中心左右摆动（幅度渐衰）+ 轻微放大，结束精确复原
+class MATHANIM_API Wiggle : public Animation {
+public:
+    explicit Wiggle(MobjectPtr target, float scale_value = 1.1f,
+                    float rotation_angle = 5.0f * DEGREES, int n_wiggles = 6,
+                    double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+
+private:
+    void capture();
+    float scale_value_{1.1f};
+    float rotation_angle_{5.0f * DEGREES};
+    int n_wiggles_{6};
+    float base_scale_{1.0f};
+    float base_angle_{0.0f};
+    bool has_base_{false};
+};
+
+/// 从中心长出来（Manim GrowFromCenter）：缩放 0→原大小 + 淡入
+class MATHANIM_API GrowFromCenter : public Animation {
+public:
+    explicit GrowFromCenter(MobjectPtr target, double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+    bool defines_prestate() const override { return true; }
+
+private:
+    void capture();
+    float base_scale_{1.0f};
+    float base_opacity_{1.0f};
+    bool has_base_{false};
+};
+
+/// 沿折线弧长取点（t ∈ [0,1]）
+MATHANIM_API Vec2 sample_polyline(const std::vector<Vec2>& path, float t);
+
+/// 沿路径移动（Manim MoveAlongPath）：target 的中心沿 path 按弧长移动。
+/// path 可以是世界坐标折线，也可以是一个路径对象（每次 recapture 取它的 world_points，
+/// 例如 Graph / Circle / Line —— 路径被移动或缩放后重新播放也能跟上）。
+class MATHANIM_API MoveAlongPath : public Animation {
+public:
+    MoveAlongPath(MobjectPtr target, std::vector<Vec2> path, double duration = 2.0);
+    MoveAlongPath(MobjectPtr target, MobjectPtr path, double duration = 2.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+
+private:
+    std::vector<Vec2> path_;
+    MobjectPtr path_obj_;
+};
+
 /// 形变：target 逐渐变成 source 的样子（点数会自动重采样对齐，见方案 §5.1）
 class MATHANIM_API Transform : public Animation {
 public:

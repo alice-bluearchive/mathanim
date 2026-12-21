@@ -1,5 +1,6 @@
 #include "mathanim/shapes.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace mathanim {
@@ -232,6 +233,38 @@ std::unique_ptr<Mobject> Brace::clone() const {
 }
 
 // ---------------------------------------------------------------------------
+// Polygon / RegularPolygon
+// ---------------------------------------------------------------------------
+Polygon::Polygon(std::vector<Vec2> vertices) { points_ = std::move(vertices); }
+
+std::unique_ptr<Mobject> Polygon::clone() const {
+    auto p = std::make_unique<Polygon>(points_);
+    p->copy_state_from(*this);
+    return p;
+}
+
+RegularPolygon::RegularPolygon(int n, float radius, float start_angle)
+    : n_(std::max(3, n)), radius_(radius), start_angle_(start_angle) {
+    rebuild();
+}
+
+void RegularPolygon::rebuild() {
+    points_.clear();
+    points_.reserve(static_cast<std::size_t>(n_));
+    const float step = static_cast<float>(PI) * 2.0f / static_cast<float>(n_);
+    for (int i = 0; i < n_; ++i) {
+        const float a = start_angle_ + step * static_cast<float>(i);
+        points_.emplace_back(radius_ * std::cos(a), radius_ * std::sin(a));
+    }
+}
+
+std::unique_ptr<Mobject> RegularPolygon::clone() const {
+    auto p = std::make_unique<RegularPolygon>(n_, radius_, start_angle_);
+    p->copy_state_from(*this);
+    return p;
+}
+
+// ---------------------------------------------------------------------------
 // 便捷工厂
 // ---------------------------------------------------------------------------
 
@@ -249,6 +282,12 @@ MobjectHandle make_arrow(const Vec2& start, const Vec2& end) {
     return MobjectHandle(std::make_shared<Arrow>(start, end));
 }
 MobjectHandle make_dot(float radius) { return MobjectHandle(std::make_shared<Dot>(radius)); }
+MobjectHandle make_polygon(std::vector<Vec2> vertices) {
+    return MobjectHandle(std::make_shared<Polygon>(std::move(vertices)));
+}
+MobjectHandle make_regular_polygon(int n, float radius) {
+    return MobjectHandle(std::make_shared<RegularPolygon>(n, radius));
+}
 MobjectHandle make_brace(const Vec2& start, const Vec2& end, float height, bool up,
                          const Color& color, float width) {
     return MobjectHandle(std::make_shared<Brace>(start, end, height, up, color, width));

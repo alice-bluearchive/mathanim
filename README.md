@@ -12,6 +12,7 @@
 | 0 · 工程骨架 | CMake 工程、静态库 + 动态库双产物、导出宏、install 规则、`mathanimConfig.cmake` | ✅ 完成 |
 | 1 · 对象模型 | `Mobject` / `PathMobject`、弧长重采样、Circle/Square/Rectangle/Line/Arrow/Dot/Arc、矢量数学库、软件光栅化器 + 自带 PNG 编码器 | ✅ 完成 |
 | 2 · 动画引擎 | `Animation` 基类、`Timeline`、Create/FadeIn/FadeOut/Transform/TransformMatchingTex/Shift/Rotate/ScaleTo | ✅ 完成 |
+| 2 · 经典动画 | `Write` / `Indicate` / `Wiggle` / `GrowFromCenter` / `MoveAlongPath`、`Polygon` / `RegularPolygon` | ✅ 完成 |
 | 3 · 组合与缓动 | 串行 / 并行 / 错开启动（lagged）、8 种缓动函数 | ✅ 完成 |
 | 4 · 数学对象 | `Axes` / `NumberPlane` / `Graph`（函数 · 参数曲线）/ `ImplicitCurve`（隐函数等值线）/ `NumberLine` / `Brace` | ✅ 完成 |
 | 4 · 文字排版 | 自研 TrueType 轮廓解析器（自适应 Bézier 细分）+ `Text` / `MathText`（LaTeX 子集）+ TeX 间距/斜体修正 + `\sqrt[n]` | ✅ 完成 |
@@ -21,7 +22,7 @@
 | 4 · 风格选项 | `SurfaceFillMode`（实体/半透明/线框/实体+网格线）、`TextStyle` + `FontFamily`、`DisplayMode` + `Theme`、`Scene::set_background` | ✅ 完成 |
 | 5 · 导出与发布 | PNG 帧序列、APNG（库内建）、MP4（交给 ffmpeg）、install + `find_package`、README | ✅ 完成 |
 
-工程规模：约 8800 行 C++（含头文件与实现），**零第三方依赖**（PNG 编码、DEFLATE 压缩、
+工程规模：约 9200 行 C++（含头文件与实现），**零第三方依赖**（PNG 编码、DEFLATE 压缩、
 软件光栅化、TrueType 解析全部自研）。
 
 ---
@@ -75,7 +76,7 @@ mathanim/
 ├── docs/                       # 预览图与演示视频（求根公式、LaTeX 语法速查表）
 ├── examples/                   # hello / circle_to_square / function_graph / math_text / quadratic_formula /
 │                               # latex_showcase / latex_syntax / matching_tex / number_line / curves_camera /
-│                               # space3d / surface3d / style_options
+│                               # space3d / surface3d / style_options / manim_classics
 ├── tests/                      # 单元测试 + 下游 find_package 验证工程
 ├── third_party/fonts/          # KaTeX 数学字体（MIT 许可）
 ├── tools/                      # 参考数值生成脚本 + PNG 裁剪工具
@@ -221,10 +222,10 @@ int main() {
 
 | 类别 | 接口 |
 | --- | --- |
-| 图形 | `make_circle` `make_square` `make_rectangle` `make_line` `make_arrow` `make_dot` `make_brace` |
+| 图形 | `make_circle` `make_square` `make_rectangle` `make_polygon` `make_regular_polygon` `make_line` `make_arrow` `make_dot` `make_brace` |
 | 文字 | `make_text` `make_math_text` `.set_alignment(TextAlign::Left/Center/Right)` |
 | 链式设置 | `.set_color()` `.set_opacity()` `.set_fill()` `.set_stroke()` `.set_radius()` `.shift()` `.scale_to()` `.rotate()` |
-| 动画 | `Create` `FadeIn` `FadeOut` `Transform` `ReplacementTransform` `TransformMatchingTex` `Shift` `Rotate` `ScaleTo` `CameraTo` `Orbit`（3D 视角） |
+| 动画 | `Create`/`Write` `FadeIn` `FadeOut` `Transform` `ReplacementTransform` `TransformMatchingTex` `Shift` `Rotate` `ScaleTo` `CameraTo` `Orbit`（3D）`Indicate` `Wiggle` `GrowFromCenter` `MoveAlongPath` |
 | 编排 | `scene.play()` `scene.play_parallel()` `scene.play_lagged(lag, ...)` `scene.wait()` |
 | 缓动 | `easing::smooth_step` `ease_in_out_cubic` `ease_out_back` `ease_out_elastic` `ease_out_bounce` …（`anim.set_easing(fn)`） |
 | 坐标 | `Axes` `NumberPlane` `NumberLine`（刻度/标签/箭头/`point(v)`）`Brace`（`label_point()`）|
@@ -262,6 +263,21 @@ File ready at 'output/demo.mp4'  (1280x720, 429 frames, 29.83 s)
 | `scene.play(Create(a), FadeIn(b))` | 同名 variadic `play`：多个动画同时开始（各自动画时长用构造参数给） |
 | `Write(text)` / `ShowCreation(m)` | 别名 `Write` / `ShowCreation`（= `Create`） |
 | `TransformMatchingShapes` | 别名（= `Transform`，按尺寸相似度配对；公式推荐 `TransformMatchingTex`） |
+
+### Manim 经典动画与多边形
+
+| 名称 | 效果 | 实现要点 |
+| --- | --- | --- |
+| `Indicate(target, YELLOW, 1.2, 1.0)` | 短暂放大 + 高亮染色再复原 | 脉冲 `sin(πα)`，首尾精确回到基态（颜色/缩放），幂等 |
+| `Wiggle(target, 1.1, 5*DEGREES, 6, 1.0)` | 左右摆动（幅度渐衰）+ 轻微放大 | 绕自身中心旋转 `sin(TAU·n·α)·(1−α)`，保留原角度/缩放 |
+| `GrowFromCenter(target, 0.8)` | 从中心缩放长出 + 淡入 | `defines_prestate`：开始前不可见；缩放/透明度 0→1 |
+| `MoveAlongPath(target, path, 2.0)` | 沿折线按弧长滑动 | `path` 可为 `vector<Vec2>` 或对象；对象路径每次 `recapture_start` 取 `world_points()`，移动路径后重播也能跟上 |
+| `make_polygon(vertices)` | 任意多边形 | `Polygon : PathMobject`，默认填充，可 `set_fill/set_stroke`、参与 Transform |
+| `make_regular_polygon(n, radius)` | 正 n 边形 | 首顶点在正上方（三角形朝上），`sides()/radius()` |
+
+`examples/manim_classics.cpp`（1280×720，9.80 s / 588 帧）：左半 Dot 沿 sin 曲线 `MoveAlongPath`；右上 `Write`
+写出 `a² + b² = c²` 后 `Indicate` 高亮；右下正六边形 `GrowFromCenter` → `Wiggle` → `Indicate`；
+并用 `scene.play(a, b)` 并行、`LEFT/UP/TAU/DEGREES` 常量。产物 `output/manim_classics.png` / `.mp4`。
 
 ---
 
@@ -382,6 +398,7 @@ auto title = make_math_text("一元二次方程求根公式的推导", 0.44f, fo
 | `examples/space3d.cpp` | **3D 基础**：透视投影坐标系 + 螺旋线/波浪圆空间曲线 + `Orbit` 环绕视角 |
 | `examples/surface3d.cpp` | **3D 曲面**：环面（背面剔除）+ 波纹面（双面光照），深度排序填充 + `Orbit` 转半圈 |
 | `examples/style_options.cpp` | **风格选项**：命令行选择填充方式 / 文字样式 / 显示方式，产物名带三个选项 |
+| `examples/manim_classics.cpp` | **Manim 经典动画**：MoveAlongPath 沿曲线 / Write+Indicate 公式 / 六边形 Grow→Wiggle→Indicate |
 
 ### 求根公式的推导
 
@@ -730,7 +747,10 @@ ctest --test-dir build --output-on-failure
   * Transform 之后的 replacement 语义（`Transform` 保持身份，`ReplacementTransform` 换身份）
   * 以及确定性渲染：同一时刻两次渲染必须得到完全相同的像素。
   * `TransformMatchingTex`：`ab→ad` 结束时 a/d 落在目标处、b 缩成点；连续两次形变
-    （`ab→ad→ae`）死键不误配；非文字对象退化成普通形变；默认缓动为 smooth_step。共 226 条断言。
+    （`ab→ad→ae`）死键不误配；非文字对象退化成普通形变；默认缓动为 smooth_step、Manim 语法
+    （方向/角度常量、`Write/ShowCreation/TransformMatchingShapes` 别名、variadic `play` 并行）；
+    `Indicate`/`Wiggle`/`GrowFromCenter`/`MoveAlongPath`（脉冲/晃动首尾精确复原、弧长采样、路径对象
+    `recapture_start`、Scene 中途高亮与预状态）。共 290 条断言。
 * `tests/test_text.cpp`：字体与排版。覆盖 UTF-8 编解码、空字形、字形孔洞、
   上下标、分数、根号、希腊字母、**TeX 间距规则**、**墨迹对齐**，
   **自适应定界符高度/空定界符**、**矩阵行不重叠**、**cases 大括号**、
@@ -750,7 +770,8 @@ ctest --test-dir build --output-on-failure
   Lambert 光照（正对=基色、侧光=环境光）、`set_color` 保留明暗、球面背面剔除（可见面法向都朝相机）、
   转 180° 后顺序改变、快照还原后顺序与面数据逐项一致、`Orbit` 驱动、场景中途/回头渲染逐像素一致；
   **填充方式**（Solid/Translucent/Wireframe/SolidWireframe 的 filled/描边/线色、`fill_alpha`、显式网格线、
-  clone 保留）、`Theme` 三套配色的前景/背景亮度对比与 `Scene::set_background` 实际像素。共 412 条断言。
+  clone 保留）、`Theme` 三套配色的前景/背景亮度对比与 `Scene::set_background` 实际像素；
+  `Polygon` / `RegularPolygon`（外接圆半径、首顶点朝上、三角形、clone 保留参数）。共 437 条断言。
 * `tests/ttf_crosscheck.cpp`：本库的 TrueType 解析器与 **fontTools**（业界参考实现）
   逐码位交叉校验 `advance` 与轮廓数——673 个码位 0 不符。
 

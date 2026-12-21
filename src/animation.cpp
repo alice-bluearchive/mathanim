@@ -61,6 +61,152 @@ void FadeOut::interpolate(double alpha) {
 }
 
 // ---------------------------------------------------------------------------
+// Indicate / Wiggle / GrowFromCenter / MoveAlongPath（Manim 经典动画）
+// ---------------------------------------------------------------------------
+namespace {
+
+/// 0 → 1 → 0 脉冲（端点精确为 0，保证动画首尾完全复原）
+float pulse01(float a) {
+    if (a <= 0.0f || a >= 1.0f) return 0.0f;
+    return std::sin(a * static_cast<float>(PI));
+}
+
+}  // namespace
+
+Indicate::Indicate(MobjectPtr target, const Color& highlight, float scale_factor,
+                   double duration)
+    : Animation(std::move(target), duration), highlight_(highlight),
+      scale_factor_(scale_factor) {
+    capture();
+}
+
+void Indicate::capture() {
+    has_base_ = !targets_.empty() && targets_[0] != nullptr;
+    if (!has_base_) return;
+    base_scale_ = targets_[0]->scale_factor();
+    base_color_ = targets_[0]->color();
+}
+
+void Indicate::recapture_start() { capture(); }
+
+std::shared_ptr<Animation> Indicate::clone() const {
+    return std::make_shared<Indicate>(*this);
+}
+
+void Indicate::interpolate(double alpha) {
+    if (targets_.empty() || !has_base_) return;
+    const float a = static_cast<float>(std::clamp(alpha, 0.0, 1.0));
+    const float p = pulse01(a);
+    Mobject& t = *targets_[0];
+    t.scale_to(base_scale_ * (1.0f + (scale_factor_ - 1.0f) * p));
+    t.set_color(lerp_color(base_color_, highlight_, p));
+}
+
+Wiggle::Wiggle(MobjectPtr target, float scale_value, float rotation_angle, int n_wiggles,
+               double duration)
+    : Animation(std::move(target), duration), scale_value_(scale_value),
+      rotation_angle_(rotation_angle), n_wiggles_(n_wiggles > 0 ? n_wiggles : 1) {
+    capture();
+}
+
+void Wiggle::capture() {
+    has_base_ = !targets_.empty() && targets_[0] != nullptr;
+    if (!has_base_) return;
+    base_scale_ = targets_[0]->scale_factor();
+    base_angle_ = targets_[0]->rotation();
+}
+
+void Wiggle::recapture_start() { capture(); }
+
+std::shared_ptr<Animation> Wiggle::clone() const {
+    return std::make_shared<Wiggle>(*this);
+}
+
+void Wiggle::interpolate(double alpha) {
+    if (targets_.empty() || !has_base_) return;
+    const float a = static_cast<float>(std::clamp(alpha, 0.0, 1.0));
+    const float p = pulse01(a);
+    const float fade = 1.0f - a;
+    const float rot =
+        (a <= 0.0f || a >= 1.0f) ? 0.0f
+                                 : rotation_angle_ * std::sin(TAU * static_cast<float>(n_wiggles_) * a) *
+                                       fade;
+    Mobject& t = *targets_[0];
+    t.scale_to(base_scale_ * (1.0f + (scale_value_ - 1.0f) * p));
+    t.set_rotation(base_angle_ + rot);
+}
+
+GrowFromCenter::GrowFromCenter(MobjectPtr target, double duration)
+    : Animation(std::move(target), duration) {
+    capture();
+}
+
+void GrowFromCenter::capture() {
+    has_base_ = !targets_.empty() && targets_[0] != nullptr;
+    if (!has_base_) return;
+    base_scale_ = targets_[0]->scale_factor();
+    base_opacity_ = targets_[0]->opacity();
+}
+
+void GrowFromCenter::recapture_start() { capture(); }
+
+std::shared_ptr<Animation> GrowFromCenter::clone() const {
+    return std::make_shared<GrowFromCenter>(*this);
+}
+
+void GrowFromCenter::interpolate(double alpha) {
+    if (targets_.empty() || !has_base_) return;
+    const float a = static_cast<float>(std::clamp(alpha, 0.0, 1.0));
+    Mobject& t = *targets_[0];
+    t.scale_to(base_scale_ * a);
+    t.set_opacity(base_opacity_ * a);
+}
+
+Vec2 sample_polyline(const std::vector<Vec2>& path, float t) {
+    if (path.empty()) return Vec2{0.0f, 0.0f};
+    if (path.size() == 1) return path.front();
+    const float frac = std::clamp(t, 0.0f, 1.0f);
+
+    float total = 0.0f;
+    for (std::size_t i = 1; i < path.size(); ++i) total += (path[i] - path[i - 1]).length();
+    if (total <= 1e-6f) return path.front();
+
+    const float target = total * frac;
+    float acc = 0.0f;
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        const Vec2 d = path[i] - path[i - 1];
+        const float seg = d.length();
+        if (acc + seg >= target && seg > 1e-9f) {
+            return lerp(path[i - 1], path[i], (target - acc) / seg);
+        }
+        acc += seg;
+    }
+    return path.back();
+}
+
+MoveAlongPath::MoveAlongPath(MobjectPtr target, std::vector<Vec2> path, double duration)
+    : Animation(std::move(target), duration), path_(std::move(path)) {}
+
+MoveAlongPath::MoveAlongPath(MobjectPtr target, MobjectPtr path, double duration)
+    : Animation(std::move(target), duration), path_obj_(std::move(path)) {
+    if (path_obj_) path_ = path_obj_->world_points();
+}
+
+void MoveAlongPath::recapture_start() {
+    if (path_obj_) path_ = path_obj_->world_points();
+}
+
+std::shared_ptr<Animation> MoveAlongPath::clone() const {
+    return std::make_shared<MoveAlongPath>(*this);
+}
+
+void MoveAlongPath::interpolate(double alpha) {
+    if (targets_.empty() || targets_[0] == nullptr || path_.empty()) return;
+    const float a = static_cast<float>(std::clamp(alpha, 0.0, 1.0));
+    targets_[0]->move_to(sample_polyline(path_, a));
+}
+
+// ---------------------------------------------------------------------------
 // Transform：target 逐渐变成 source 的样子
 //
 // 关键点（方案 §5.1）：两点数可能不同，morph_points 会先按弧长重采样对齐。

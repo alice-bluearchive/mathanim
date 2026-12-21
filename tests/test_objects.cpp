@@ -651,6 +651,44 @@ void test_display_theme() {
     }
 }
 
+void test_polygon_shapes() {
+    std::printf("[polygon]\n");
+    auto poly = make_polygon({Vec2{0.0f, 0.0f}, Vec2{1.0f, 0.0f}, Vec2{0.0f, 1.0f}});
+    const auto* p = dynamic_cast<const Polygon*>(poly.get());
+    CHECK(p != nullptr);
+    CHECK(poly->points().size() == 3u);
+    if (p) CHECK(p->vertices().size() == 3u);
+    CHECK(poly->filled());              // 和 Circle 等一致：默认填充
+    CHECK(poly->stroke_width() == 0.0f);
+
+    // 正六边形：全部顶点在外接圆上、首顶点在正上方、边长 = 半径
+    auto hex = make_regular_polygon(6, 2.0f);
+    CHECK(hex->points().size() == 6u);
+    CHECK_NEAR(hex->points()[0].x, 0.0, 1e-4);
+    CHECK_NEAR(hex->points()[0].y, 2.0, 1e-4);
+    for (const Vec2& q : hex->points()) CHECK_NEAR(q.length(), 2.0, 1e-4);
+    CHECK_NEAR((hex->points()[1] - hex->points()[0]).length(), 2.0, 1e-3);
+
+    // 五边形描边 + clone 保留参数
+    auto h = std::make_shared<RegularPolygon>(5, 1.5f);
+    h->set_stroke(CYAN, 0.04f).set_fill(false);
+    CHECK(h->sides() == 5);
+    CHECK_NEAR(h->radius(), 1.5, 1e-6);
+    auto cp = h->clone();
+    const auto* hp = dynamic_cast<const RegularPolygon*>(cp.get());
+    CHECK(hp != nullptr && hp->sides() == 5);
+    CHECK(cp->points().size() == 5u);
+    CHECK(!cp->filled());
+    CHECK_NEAR(cp->stroke_width(), 0.04f, 1e-6);
+    CHECK(cp->stroke_color() == CYAN);
+
+    // 三角形默认朝上（首顶点 (0, 1)）
+    RegularPolygon tri(3, 1.0f);
+    CHECK(tri.points().size() == 3u);
+    CHECK_NEAR(tri.points()[0].x, 0.0, 1e-4);
+    CHECK_NEAR(tri.points()[0].y, 1.0, 1e-4);
+}
+
 }  // namespace
 
 int main() {
@@ -663,5 +701,6 @@ int main() {
     test_space3d();
     test_surface3d();
     test_display_theme();
+    test_polygon_shapes();
     return mathanim_test::summary("test_objects");
 }

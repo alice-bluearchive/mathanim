@@ -198,6 +198,9 @@ if(MATHANIM_BUILD_EXAMPLES)
 
     add_executable(style_options examples/style_options.cpp)
     target_link_libraries(style_options PRIVATE mathanim_static)
+
+    add_executable(manim_classics examples/manim_classics.cpp)
+    target_link_libraries(manim_classics PRIVATE mathanim_static)
 endif()
 
 if(MATHANIM_BUILD_TESTS)

@@ -124,6 +124,31 @@ private:
     Vec2 local_normal_{0.0f, 1.0f};  ///< 鼓出方向的单位法向（局部）
 };
 
+/// 任意多边形：按给定顶点顺序连成闭合折线（默认填充、无描边，和 Circle 等一致）
+class MATHANIM_API Polygon : public PathMobject {
+public:
+    explicit Polygon(std::vector<Vec2> vertices = {});
+
+    const std::vector<Vec2>& vertices() const { return points_; }
+    std::unique_ptr<Mobject> clone() const override;
+};
+
+/// 正 n 边形：radius 为外接圆半径，start_angle 为首顶点方向（默认正上方 π/2，三角朝上）
+class MATHANIM_API RegularPolygon : public PathMobject {
+public:
+    explicit RegularPolygon(int n = 6, float radius = 1.0f, float start_angle = 1.5707963f);
+
+    int sides() const { return n_; }
+    float radius() const { return radius_; }
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void rebuild();
+    int n_;
+    float radius_;
+    float start_angle_;
+};
+
 /// 便捷工厂：返回可链式调用的句柄（方案 §1.3 的用户 API）
 MATHANIM_API MobjectHandle make_circle(float radius = 1.0f);
 MATHANIM_API MobjectHandle make_square(float side = 1.0f);
@@ -134,5 +159,7 @@ MATHANIM_API MobjectHandle make_dot(float radius = 0.08f);
 MATHANIM_API MobjectHandle make_brace(const Vec2& start, const Vec2& end, float height = 0.34f,
                                       bool up = true, const Color& color = WHITE,
                                       float width = 0.04f);
+MATHANIM_API MobjectHandle make_polygon(std::vector<Vec2> vertices);
+MATHANIM_API MobjectHandle make_regular_polygon(int n = 6, float radius = 1.0f);
 
 }  // namespace mathanim
