@@ -75,6 +75,17 @@ using Vec2d = Vec2T<double>;
 // 数学动画里统一使用 float（与像素坐标一致），模板保留是为了可扩展性。
 using Vec2 = Vec2f;
 
+/// Manim 风格的方向常量：`dot.move_to(LEFT * 2 + UP)`
+inline constexpr Vec2 ORIGIN{0.0f, 0.0f};
+inline constexpr Vec2 UP{0.0f, 1.0f};
+inline constexpr Vec2 DOWN{0.0f, -1.0f};
+inline constexpr Vec2 LEFT{-1.0f, 0.0f};
+inline constexpr Vec2 RIGHT{1.0f, 0.0f};
+
+/// Manim 风格的角度常量：`TAU = 2π`、`DEGREES = π/180`（写 `90 * DEGREES`）
+inline constexpr float TAU = static_cast<float>(PI) * 2.0f;
+inline constexpr float DEGREES = static_cast<float>(PI) / 180.0f;
+
 /// 标量线性插值
 inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
 

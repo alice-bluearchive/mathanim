@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <type_traits>
 
 #include <mathanim/mathanim.hpp>
 
@@ -473,6 +474,59 @@ void test_matching_tex() {
     CHECK(c1->points().size() == std::max<std::size_t>(72, 4));
 }
 
+void test_manim_syntax() {
+    std::printf("[manim syntax]\n");
+    // 别名与 Manim 一致
+    static_assert(std::is_same_v<Write, Create>);
+    static_assert(std::is_same_v<ShowCreation, Create>);
+    static_assert(std::is_same_v<TransformMatchingShapes, Transform>);
+
+    // scene.play(a, b) = 同时开始（Manim 写法），不是串行
+    Scene scene(160, 120, 30);
+    auto a = make_circle(0.5f);
+    a->move_to(Vec2{-1.0f, 0.0f});
+    scene.add(a);
+    auto b = make_square(0.8f);
+    b->move_to(Vec2{1.0f, 0.0f});
+    scene.add(b);
+    scene.play(Create(a, 1.0), FadeIn(b, 1.0));
+    CHECK_NEAR(scene.duration(), 1.0, 1e-6);  // 并行时长 = max，不是 2.0
+    CHECK(scene.timeline().animations().size() == 2u);
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::u8path("build/test_out"), ec);
+    CHECK(scene.render_frame("build/test_out/manim_syntax.png", 0.5));
+    CHECK_NEAR(a->draw_progress(), 0.5f, 0.05f);
+    CHECK_NEAR(b->opacity(), 0.5f, 0.05f);
+
+    // Write 别名可直接 play
+    Scene scene2(160, 120, 30);
+    auto c = make_circle(0.4f);
+    scene2.add(c);
+    scene2.play(Write(c, 0.5));
+    CHECK_NEAR(scene2.duration(), 0.5, 1e-6);
+    CHECK(scene2.render_frame("build/test_out/write.png", 0.25));
+    CHECK_NEAR(c->draw_progress(), 0.5f, 0.06f);
+
+    // 旧的 play(anim, duration) 重载仍然生效（不被 variadic 抢走）
+    Scene scene3(160, 120, 30);
+    auto d = make_circle(0.4f);
+    scene3.add(d);
+    scene3.play(Create(d), 0.75);
+    CHECK_NEAR(scene3.duration(), 0.75, 1e-6);
+
+    // 三动画并行
+    Scene scene4(160, 120, 30);
+    auto e1 = make_circle(0.3f);
+    auto e2 = make_square(0.3f);
+    auto e3 = make_dot(0.1f);
+    scene4.add(e1);
+    scene4.add(e2);
+    scene4.add(e3);
+    scene4.play(Create(e1, 0.4), FadeIn(e2, 0.6), FadeIn(e3, 0.5));
+    CHECK_NEAR(scene4.duration(), 0.6, 1e-6);
+    CHECK(scene4.timeline().animations().size() == 3u);
+}
+
 }  // namespace
 
 int main() {
@@ -489,5 +543,6 @@ int main() {
     test_fade_prestate();
     test_chained_text_transform();
     test_matching_tex();
+    test_manim_syntax();
     return mathanim_test::summary("test_animation");
 }

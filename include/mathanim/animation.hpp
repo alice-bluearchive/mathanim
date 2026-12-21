@@ -96,6 +96,10 @@ private:
     float base_opacity_{1.0f};
 };
 
+/// Manim 对照：`Write`（文字 / 公式写出）、`ShowCreation`（旧名）
+using Write = Create;
+using ShowCreation = Create;
+
 class MATHANIM_API FadeIn : public Animation {
 public:
     explicit FadeIn(MobjectPtr target, double duration = 1.0);
@@ -130,6 +134,10 @@ protected:
     MobjectPtr source_;
     std::shared_ptr<Mobject> start_snapshot_;
 };
+
+/// Manim 对照：`TransformMatchingShapes`（本库的 Transform 按尺寸相似度配对，
+/// 公式推导更推荐 TransformMatchingTex 按符号键匹配）
+using TransformMatchingShapes = Transform;
 
 /// 替换式形变：播放结束后场景里的 target 被 source 取代（身份也换掉）
 class MATHANIM_API ReplacementTransform : public Transform {

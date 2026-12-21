@@ -241,6 +241,28 @@ int main() {
 MATHANIM_FFMPEG=/path/to/ffmpeg ./myapp
 ```
 
+### 渲染日志（类 Manim 进度条）
+
+`scene.render("out.mp4")` / `render("out.apng")` / `render_frames(dir)` 会打印 Manim 风格的进度：
+
+```
+Rendering 1280x720 @ 60 fps  ·  429 frames  ·  7.15 s  →  output/demo.mp4
+  Rendering [####################........]  72%  309/429   21.40s
+File ready at 'output/demo.mp4'  (1280x720, 429 frames, 29.83 s)
+```
+
+环境变量 `MATHANIM_QUIET=1` 可关闭；`render("x.png")` 打印 `File ready at '...'`。
+
+### Manim 语法对照
+
+| Manim | 本库 |
+| --- | --- |
+| `UP / DOWN / LEFT / RIGHT / ORIGIN` | 同名 `Vec2` 常量（`LEFT * 2 + UP`） |
+| `TAU / DEGREES` | 同名 `float` 常量（`90 * DEGREES`） |
+| `scene.play(Create(a), FadeIn(b))` | 同名 variadic `play`：多个动画同时开始（各自动画时长用构造参数给） |
+| `Write(text)` / `ShowCreation(m)` | 别名 `Write` / `ShowCreation`（= `Create`） |
+| `TransformMatchingShapes` | 别名（= `Transform`，按尺寸相似度配对；公式推荐 `TransformMatchingTex`） |
+
 ---
 
 ## 文字排版（阶段 4）

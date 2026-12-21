@@ -1,6 +1,7 @@
 #include "mathanim/scene.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cctype>
@@ -79,6 +80,27 @@ std::string lower_extension(const std::string& path) {
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return ext;
+}
+
+/// Manim 风格的渲染日志：设置 MATHANIM_QUIET=1 可关闭全部进度输出
+bool quiet_output() {
+    const char* q = std::getenv("MATHANIM_QUIET");
+    return q != nullptr && q[0] != '\0' && q[0] != '0';
+}
+
+/// 进度条（一行覆盖刷新，\r 回行首）：`  Rendering [####....]  40%  172/429   2.31s`
+void print_progress(const char* label, int done, int total, double elapsed_s) {
+    if (quiet_output()) return;
+    const int width = 28;
+    const int filled =
+        total > 0 ? static_cast<int>(static_cast<long long>(done) * width / total) : width;
+    std::string bar(static_cast<std::size_t>(std::max(0, filled)), '#');
+    bar.append(static_cast<std::size_t>(std::max(0, width - filled)), '.');
+    const int pct =
+        total > 0 ? static_cast<int>(static_cast<long long>(done) * 100 / total) : 100;
+    std::printf("\r  %-9s [%s] %3d%%  %d/%d  %6.2fs", label, bar.c_str(), pct, done, total,
+                elapsed_s);
+    std::fflush(stdout);
 }
 
 }  // namespace
@@ -205,6 +227,9 @@ bool Scene::render_frames(const std::string& dir) {
     std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
 
     const int frames = std::max(1, static_cast<int>(std::ceil(duration() * fps_)));
+    const auto t0 = std::chrono::steady_clock::now();
+    const int step = std::max(1, frames / 20);
+    print_progress("Rendering", 0, frames, 0.0);
     for (int i = 0; i < frames; ++i) {
         const double t = static_cast<double>(i) / static_cast<double>(fps_);
         restore();
@@ -214,19 +239,39 @@ bool Scene::render_frames(const std::string& dir) {
         renderer_.render(objects_, canvas_);
         char name[64];
         std::snprintf(name, sizeof(name), "frame_%05d.png", i);
-        if (!canvas_.save_png((std::filesystem::u8path(dir) / name).string())) return false;
+        if (!canvas_.save_png((std::filesystem::u8path(dir) / name).string())) {
+            if (!quiet_output()) std::printf("\n");
+            return false;
+        }
+        if ((i + 1) % step == 0 || i + 1 == frames) {
+            const double el =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            print_progress("Rendering", i + 1, frames, el);
+        }
     }
+    if (!quiet_output()) std::printf("\n");
     return true;
 }
 
 bool Scene::render(const std::string& path) {
     const std::string ext = lower_extension(path);
     const int frames = std::max(1, static_cast<int>(std::ceil(duration() * fps_)));
+    const auto t0 = std::chrono::steady_clock::now();
+    auto elapsed = [&] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    };
+    if (!quiet_output()) {
+        std::printf("Rendering %dx%d @ %d fps  ·  %d frames  ·  %.2f s  →  %s\n",
+                    canvas_.width(), canvas_.height(), fps_, frames, duration(), path.c_str());
+        std::fflush(stdout);
+    }
 
     // APNG：库自己就能生成，不需要外部编码器
     if (ext == ".apng") {
         std::vector<std::vector<std::uint8_t>> idats;
         idats.reserve(static_cast<std::size_t>(frames));
+        const int step = std::max(1, frames / 20);
+        print_progress("Encoding", 0, frames, 0.0);
         for (int i = 0; i < frames; ++i) {
             const double t = static_cast<double>(i) / static_cast<double>(fps_);
             restore();
@@ -235,13 +280,27 @@ bool Scene::render(const std::string& path) {
             canvas_.clear(background_);
             renderer_.render(objects_, canvas_);
             idats.push_back(canvas_.to_idat_zlib());
+            if ((i + 1) % step == 0 || i + 1 == frames) {
+                print_progress("Encoding", i + 1, frames, elapsed());
+            }
         }
-        return png::write_apng(path, idats, canvas_.width(), canvas_.height(), 1, fps_);
+        const bool ok = png::write_apng(path, idats, canvas_.width(), canvas_.height(), 1, fps_);
+        if (!quiet_output()) {
+            std::printf("\nFile ready at '%s'  (%.2f s)\n", path.c_str(), elapsed());
+            std::fflush(stdout);
+        }
+        return ok;
     }
 
     // 单张 PNG：输出最后一帧
     if (ext == ".png") {
-        return render_frame(path, -1.0);
+        const bool ok = render_frame(path, -1.0);
+        if (ok && !quiet_output()) {
+            std::printf("File ready at '%s'  (%dx%d, %.2f s)\n", path.c_str(), canvas_.width(),
+                        canvas_.height(), elapsed());
+            std::fflush(stdout);
+        }
+        return ok;
     }
 
     // 其余情况：先输出 PNG 序列
@@ -260,7 +319,13 @@ bool Scene::render(const std::string& path) {
                                  std::to_string(fps_) + " -i \"" + pattern +
                                  "\" -c:v " + codec + " -pix_fmt yuv420p -crf 18 \"" +
                                  native_path(path) + "\"";
-        return run_external(ffmpeg, args);
+        const bool ok = run_external(ffmpeg, args);
+        if (ok && !quiet_output()) {
+            std::printf("File ready at '%s'  (%dx%d, %d frames, %.2f s)\n", path.c_str(),
+                        canvas_.width(), canvas_.height(), frames, elapsed());
+            std::fflush(stdout);
+        }
+        return ok;
     }
 
     return true;

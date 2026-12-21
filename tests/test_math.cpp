@@ -184,5 +184,17 @@ int main() {
         CHECK(off_far.x < off.x);
     }
 
+    // Manim 风格方向 / 角度常量
+    CHECK(ORIGIN == Vec2(0.0f, 0.0f));
+    CHECK_NEAR(UP.x, 0.0, 1e-6);
+    CHECK_NEAR(UP.y, 1.0, 1e-6);
+    CHECK_NEAR(DOWN.y, -1.0, 1e-6);
+    CHECK_NEAR((LEFT + RIGHT).length(), 0.0, 1e-6);
+    CHECK_NEAR((UP + DOWN).length(), 0.0, 1e-6);
+    CHECK_NEAR((UP + RIGHT).length(), std::sqrt(2.0), 1e-6);
+    CHECK_NEAR(TAU, 2.0 * PI, 1e-5);
+    CHECK_NEAR(90.0f * DEGREES, static_cast<float>(PI) * 0.5f, 1e-6);
+    CHECK_NEAR(180.0f * DEGREES, static_cast<float>(PI), 1e-5);
+
     return mathanim_test::summary("test_math");
 }

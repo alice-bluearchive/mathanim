@@ -79,6 +79,18 @@ public:
         return *this;
     }
 
+    /// Manim 写法：`scene.play(Create(a), FadeIn(b), ...)` —— 多个动画同时开始。
+    /// 等价于 play_parallel；每个动画的时长用构造参数（如 Create(a, 0.6)）指定。
+    template <typename A, typename B, typename... Rest,
+              typename = std::enable_if_t<
+                  std::is_base_of_v<Animation, std::decay_t<A>> &&
+                  std::is_base_of_v<Animation, std::decay_t<B>> &&
+                  (std::is_base_of_v<Animation, std::decay_t<Rest>> && ...)>>
+    Scene& play(A&& first, B&& second, Rest&&... rest) {
+        return play_parallel(std::forward<A>(first), std::forward<B>(second),
+                             std::forward<Rest>(rest)...);
+    }
+
     /// 并行播放（同一时刻开始）
     template <typename... Args>
     Scene& play_parallel(Args&&... anims) {
