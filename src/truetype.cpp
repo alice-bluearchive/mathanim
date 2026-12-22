@@ -821,6 +821,9 @@ std::shared_ptr<Font> Font::default_font() {
         "C:/Windows/Fonts",
         "/usr/share/fonts/truetype/dejavu",
         "/usr/share/fonts/TTF",
+        "/usr/share/fonts/truetype",
+        "/usr/share/fonts/truetype/noto",
+        "/usr/local/share/fonts",
         "/System/Library/Fonts",
     };
     for (const char* dir : kSystemDirs) {
@@ -850,8 +853,11 @@ std::shared_ptr<Font> Font::find_cjk_font() {
         "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/STHeiti Light.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
     };
 
     for (const char* path : kCjkFiles) {

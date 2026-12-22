@@ -314,7 +314,11 @@ bool Scene::render(const std::string& path) {
         const char* env_ffmpeg = std::getenv("MATHANIM_FFMPEG");
         const std::string ffmpeg = env_ffmpeg ? native_path(env_ffmpeg) : "ffmpeg";
         const std::string codec = (ext == ".webm") ? "libvpx-vp9" : "libx264";
+#if defined(_WIN32)
         const std::string pattern = native_path(frames_dir.string()) + "\\frame_%05d.png";
+#else
+        const std::string pattern = frames_dir.string() + "/frame_%05d.png";
+#endif
         const std::string args = "-y -hide_banner -loglevel error -framerate " +
                                  std::to_string(fps_) + " -i \"" + pattern +
                                  "\" -c:v " + codec + " -pix_fmt yuv420p -crf 18 \"" +

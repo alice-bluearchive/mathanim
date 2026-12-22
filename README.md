@@ -192,6 +192,38 @@ cpack -G WIX --config build/CPackConfig.cmake -B dist      # 先 cmake --build b
 许可证页目前是 CPack 的默认占位文本（"No license provided."），要正式授权文本时在
 `CMakeLists.txt` 里加 `set(CPACK_RESOURCE_FILE_LICENSE <文件>)` 再打包。
 
+### Linux 构建、打包与运行
+
+Linux 与 Windows 共用同一套源码（平台差异都在 `#if defined(_WIN32)` / `__linux__` 分支里），
+依赖只有 CMake ≥ 3.20 和 g++（C++17）；ffmpeg 仅导出 MP4 时需要。
+
+```bash
+# 构建与测试
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+
+# 安装到前缀（find_package 下游可用）
+cmake --install build --prefix "$PWD/install"
+cmake -S tests/downstream -B build/ds -G Ninja -DCMAKE_PREFIX_PATH="$PWD/install"
+cmake --build build/ds && ./build/ds/down_shared
+```
+
+```bash
+# 打包：dist/mathanim-0.1.0-linux-x86_64.tar.gz 与 mathanim_0.1.0_amd64.deb（安装到 /usr）
+cpack -G "TGZ;DEB" --config build/CPackConfig.cmake -B dist
+```
+
+* 动态库在 Linux 是 `libmathanim.so`（`SONAME` 带主版本），静态库 `libmathanim.a`；
+  下游动态链接在构建树里自动带 RPATH，安装后可 `dpkg -i mathanim_*.deb` 到 `/usr` 后用
+  `find_package(mathanim REQUIRED)`。
+* 字体搜索：`MATHANIM_FONT` / `MATHANIM_FONT_DIR` → 启动期注册目录 → exe 旁 `fonts/`（Linux 通过
+  `/proc/self/exe` 取 exe 目录）→ 系统字体（DejaVu 等）。中文标签需装中文字体并在代码里
+  `fonts->set_fallback(Font::find_cjk_font())`（Debian/Ubuntu：`apt-get install -y fonts-noto-cjk`；
+  找不到时可用 `MATHANIM_CJK_FONT=/path/to/font.ttf` 指定）。
+* MP4 导出：外部程序改由 `/bin/sh -c`（`std::system`）调 ffmpeg，帧序列路径用 `/`；
+  APNG/PNG 完全由库内生成，不依赖任何外部程序。
+
 ---
 
 ## 使用方式

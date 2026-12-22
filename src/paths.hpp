@@ -15,6 +15,8 @@
 #    define WIN32_LEAN_AND_MEAN
 #  endif
 #  include <windows.h>
+#elif defined(__linux__)
+#  include <unistd.h>
 #endif
 
 namespace mathanim {
@@ -58,6 +60,15 @@ inline std::string exe_dir() {
     buf.resize(n);
     const std::string full = wide_to_utf8(buf);
     const auto pos = full.find_last_of("\\/");
+    return pos == std::string::npos ? std::string(".") : full.substr(0, pos);
+#elif defined(__linux__)
+    // Linux：/proc/self/exe 指向可执行文件本身（相对路径 exe 也算得准）
+    char buf[4096];
+    const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n <= 0) return {};
+    buf[n] = '\0';
+    const std::string full(buf);
+    const auto pos = full.find_last_of('/');
     return pos == std::string::npos ? std::string(".") : full.substr(0, pos);
 #else
     return {};
