@@ -151,46 +151,112 @@ cmake --build build/downstream && ./build/downstream/downstream.exe
 
 > MinGW 下 `-lmathanim` 会优先命中导入库 `libmathanim.dll.a`；想强制静态链接用 `-l:libmathanim.a`。
 
-### Windows MSI 安装包
+### Windows MSI 安装包（自动定位 MinGW-w64，一键安装 SDK）
 
-顶层 `CMakeLists.txt` 末尾配了 CPack 的 **WIX** 生成器（WiX Toolset v4 .NET 工具），
-产物是 `dist/mathanim-0.1.0-win64.msi`（约 0.95 MB，未签名），默认装到 `C:\Program Files\mathanim`
-（64 位、per-machine）。
-
-安装内容：
+`installer/windows/` 下的独立安装器会生成 `dist/mathanim-0.1.0-win64.msi`
+（x64，per-machine，固定 `UpgradeCode` 便于以后升级）。它把精简版 SDK
+（头文件 + 链接库）直接装进你现有的 MinGW-w64 工具链，而不是另装到
+`C:\Program Files`：
 
 ```
-bin/libmathanim.dll                          # 动态库
-lib/libmathanim.a, libmathanim.dll.a         # 静态库 / 导入库
-include/mathanim/*.hpp（+ math/、version.hpp）
-lib/cmake/mathanim/*.cmake                   # find_package(mathanim) 配置
-share/mathanim/fonts/*.ttf                   # KaTeX 字体
-share/doc/mathanim/README.md
+include/mathanim/*.hpp（含 math/、version.hpp）
+lib/libmathanim.a, lib/libmathanim.dll.a
+bin/libmathanim.dll
 ```
+
+定位 MinGW-w64 根目录的规则（按顺序）：
+
+1. 安装时传入的 `MINGW64_ROOT` 属性 / 环境变量 `MATHANIM_MINGW64_ROOT`
+2. 环境变量 `MINGW64_ROOT`、`MINGW64_HOME`、`MINGW_HOME`、`MINGW_ROOT`、
+   `MINGW64_PREFIX`、`MINGW_PREFIX`、`MSYSTEM_PREFIX`、`MSYS2_ROOT` 等
+3. `MSYSTEM=MINGW64` + MSYS2 路径提示，`PATH` 中的 `...\bin`（含 MSYS2 的
+   `<msys>\mingw64\bin`、`<msys>\usr\bin`）
+4. 各磁盘的常见位置（`msys64\mingw64`、`msys2\mingw64`、`mingw64` 等）
+
+找到时直接显示根目录，点“安装”即可一键写入；找不到时不静默失败，而是弹出
+同一安装界面询问用户手动输入根目录，或点“浏览...”选择目录。界面、提示和
+错误信息为简体中文（MSI 使用 CP936 代码页）。
 
 安装 / 卸载（在 cmd 里执行；Git Bash 下要加 `MSYS_NO_PATHCONV=1`）：
 
 ```
-msiexec /i mathanim-0.1.0-win64.msi           # 图形界面（可改安装目录）
-msiexec /i mathanim-0.1.0-win64.msi /qn       # 静默安装
-msiexec /x mathanim-0.1.0-win64.msi /qn       # 静默卸载（也可在"应用和功能"里卸载）
+msiexec /i mathanim-0.1.0-win64.msi                         # 图形界面（自动探测/询问目录）
+msiexec /i mathanim-0.1.0-win64.msi /qn                     # 静默安装（用环境变量/自动探测）
+set MATHANIM_MINGW64_ROOT=C:\msys64\mingw64
+msiexec /i mathanim-0.1.0-win64.msi /qn                     # 静默安装到指定根目录
+msiexec /x mathanim-0.1.0-win64.msi /qn                     # 静默卸载
 ```
 
-装完后下游照常 `find_package(mathanim REQUIRED)`，把 `CMAKE_PREFIX_PATH` 指到
-`C:/Program Files/mathanim`。`UpgradeCode` 是固定 GUID，以后新版本的 MSI 会自动替换旧版本。
+静默安装如果找不到有效根目录会以非零退出码失败，并记录中文错误信息；也可在
+命令行直接传属性：`msiexec /i ... MINGW64_ROOT=C:\msys64\mingw64 /qn`。
+卸载只移除安装清单中属于 mathanim 的文件（`include\mathanim`、两个 `.a`、
+`bin\libmathanim.dll`），不会碰工具链里其他文件。升级/维护模式会从注册表
+记录的 `InstallLocation` 找回上次的根目录。
 
-重新生成 MSI（需要 .NET SDK + WiX 4）：
+装完后无需改 `CMAKE_PREFIX_PATH`，直接在 C++ 里 `#include <mathanim/mathanim.hpp>`
+并链接 `-lmathanim` 即可（`-lmathanim` 默认命中 `libmathanim.dll.a` 动态库；
+要静态链接用 `-l:libmathanim.a`）。
+
+源码在 `installer/windows/`：
+
+* `mathanim.wxs`：WiX v4 的 MSI 定义（自定义中文界面、环境探测/询问流程）
+* `ca.cpp`：原生 x64 自定义动作 DLL（`DetectMingw64`、`BrowseMingw64`、
+  `ValidateTarget`、`EnsureValidTarget`）
+* `gen_payload_wxs.py`：根据 staging 目录生成 WiX 组件片段
+* `assets/banner.bmp`：安装向导横幅
+
+重新生成 MSI：
 
 ```bash
-dotnet tool install --tool-path E:/tools/wix wix --version 4.0.4
-export WIX="E:/tools/wix" WIX_EXTENSIONS="E:/tools/wix-ext"
-wix extension add --global WixToolset.UI.wixext/4.0.4     # 安装向导用的 UI 扩展
-cpack -G WIX --config build/CPackConfig.cmake -B dist      # 先 cmake --build build
+# Windows（安装 WiX Toolset v4 后）
+installer/windows/build.sh
+
+# Linux 交叉构建（MinGW-w64 g++ 编译 CA DLL，Wine 中运行 Windows .NET 版 WiX 4）
+WIX_DLL=/path/to/wix/4.0.4/tools/net6.0/any/wix.dll \
+WIN_DOTNET=/path/to/dotnet.exe \
+installer/windows/build.sh
 ```
 
-`WIX_EXTENSIONS` 指定扩展缓存目录，避免写进 `C:\Users\<你>\.wix`；`dist/` 已被 `.gitignore` 忽略。
-许可证页目前是 CPack 的默认占位文本（"No license provided."），要正式授权文本时在
-`CMakeLists.txt` 里加 `set(CPACK_RESOURCE_FILE_LICENSE <文件>)` 再打包。
+脚本默认使用 `dist/mathanim-0.1.0-mingw64-slim.zip` 作为载荷（也可 `--payload DIR`），
+输出到 `dist/mathanim-0.1.0-win64.msi`。注意用 Wine 跑 WiX 时必须让 Wine 的
+ANSI 代码页映射为 936（脚本内部会设置 `LANG=zh_CN.GBK LC_ALL=zh_CN.GBK`），
+否则 MSI 表里的中文会被 Wine 的 MSI 导入按 CP1252 解码而乱码。
+
+### Linux 版 MinGW-w64 SDK 安装器
+
+`dist/mathanim-0.1.0-mingw64-linux-installer.run` 是自解压的一键安装脚本
+（把同一份精简版 MinGW-w64 SDK 装进 Linux 上的 MinGW-w64 交叉工具链）：
+
+```bash
+chmod +x mathanim-0.1.0-mingw64-linux-installer.run
+./mathanim-0.1.0-mingw64-linux-installer.run              # 自动探测，找不到时交互询问
+./mathanim-0.1.0-mingw64-linux-installer.run --dry-run    # 只显示计划
+sudo ./mathanim-0.1.0-mingw64-linux-installer.run --root /usr/x86_64-w64-mingw32
+sudo ./mathanim-0.1.0-mingw64-linux-installer.run --uninstall --yes
+```
+
+探测顺序和 Windows 版一致：先读 `MATHANIM_MINGW64_ROOT`、`MINGW64_ROOT`、
+`MINGW64_HOME`、`MINGW_HOME`、`MINGW_ROOT`、`MINGW64_PREFIX`、`MINGW_PREFIX`、
+`MINGW64_SYSROOT`、`MINGW_SYSROOT`、`MSYSTEM_PREFIX`、`MSYS2_ROOT` 等环境变量；
+再看 `PATH` 里的 `x86_64-w64-mingw32-g++` / `x86_64-w64-mingw32-gcc` 推导出的
+工具链/ sysroot 根目录；最后检查 `/usr/x86_64-w64-mingw32`、
+`/usr/x86_64-w64-mingw32/sys-root/mingw`、`/usr/local/x86_64-w64-mingw32`、
+`/opt/...`、`~/.local/...` 等常见目录。都没有时会交互式提示用户输入或粘贴
+MinGW-w64 根目录（无效会重问，输入 `q` 退出；在非交互环境无输入时报错退出）。
+
+装到 Debian/Ubuntu 的交叉 sysroot（`/usr/x86_64-w64-mingw32`）后可直接：
+
+```bash
+x86_64-w64-mingw32-g++ app.cpp -std=c++17 -lmathanim -o app.exe
+```
+
+安装器会额外写入 `share/mathanim/mingw64-sdk.manifest`（清单）；`--uninstall`
+只删除清单里属于 mathanim 的文件并清理空目录。脚本源码在
+`installer/linux/install.sh`，重新打包 `.run`：
+
+```bash
+installer/linux/build.sh
+```
 
 ### Linux 构建、打包与运行
 

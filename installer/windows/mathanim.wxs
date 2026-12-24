@@ -1,0 +1,248 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="mathanim MinGW-w64 SDK"
+           Manufacturer="alice-bluearchive"
+           Version="0.1.0"
+           UpgradeCode="{FE3B4F39-4FEE-4414-B8C2-4C2EC53C3061}"
+           Scope="perMachine"
+           Language="2052"
+           Codepage="936"
+           InstallerVersion="500">
+
+    <SummaryInformation Codepage="936"
+                        Description="mathanim MinGW-w64 SDK 安装程序" />
+
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="已安装更高版本的 [ProductName]。" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="MINGW64_ROOT" Secure="yes" />
+    <Property Id="MINGW_FOUND" Value="0" />
+    <Property Id="MINGW_VALID" Value="0" />
+    <Property Id="MINGW64_DIR" Value="MINGW64_ROOT" />
+    <Property Id="ARPINSTALLLOCATION" Secure="yes" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="MINGW64_ROOT">
+        <Directory Id="DirInclude" Name="include">
+          <Directory Id="DirMathanim" Name="mathanim">
+            <Directory Id="DirMath" Name="math" />
+          </Directory>
+        </Directory>
+        <Directory Id="DirLib" Name="lib" />
+        <Directory Id="DirBin" Name="bin" />
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="mathanim MinGW-w64 SDK" Level="1" Display="expand"
+             Description="mathanim C++ 数学动画库（头文件 + 链接库）">
+      <ComponentGroupRef Id="PayloadComponents" />
+    </Feature>
+
+    <Binary Id="MathanimCA" SourceFile="$(var.CaDll)" />
+    <Binary Id="MathanimBanner" SourceFile="$(var.BannerBmp)" />
+
+    <CustomAction Id="DetectMingw64" BinaryRef="MathanimCA" DllEntry="DetectMingw64"
+                  Execute="immediate" Return="check" />
+    <CustomAction Id="BrowseMingw64" BinaryRef="MathanimCA" DllEntry="BrowseMingw64"
+                  Execute="immediate" Return="ignore" />
+    <CustomAction Id="ValidateTarget" BinaryRef="MathanimCA" DllEntry="ValidateTarget"
+                  Execute="immediate" Return="ignore" />
+    <CustomAction Id="EnsureValidTarget" BinaryRef="MathanimCA" DllEntry="EnsureValidTarget"
+                  Execute="immediate" Return="check" />
+
+    <UI>
+      <TextStyle Id="MathanimFont" FaceName="Microsoft YaHei UI" Size="9" />
+      <TextStyle Id="MathanimTitle" FaceName="Microsoft YaHei UI" Size="12" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="MathanimFont" />
+
+      <!-- Main one-click install dialog (also asks for a folder when auto-detect failed). -->
+      <Dialog Id="TargetDlg" Width="370" Height="270" Title="mathanim MinGW-w64 SDK 安装">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="MathanimBanner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="280" Height="20"
+                 Transparent="yes" NoPrefix="yes" Text="{\MathanimTitle}mathanim MinGW-w64 SDK 安装" />
+
+        <Control Id="IntroFound" Type="Text" X="25" Y="58" Width="320" Height="30"
+                 NoPrefix="yes" Hidden="yes"
+                 Text="已自动检测到 MinGW-w64。点击“安装”即可一键写入以下根目录，无需其他设置："
+                 ShowCondition="MINGW_FOUND = 1" />
+        <Control Id="IntroAsk" Type="Text" X="25" Y="58" Width="320" Height="42"
+                 NoPrefix="yes" Hidden="yes"
+                 Text="未自动检测到 MinGW-w64。请先指定它的根目录（包含 bin\g++.exe、include 和 lib）："
+                 ShowCondition="MINGW_FOUND &lt;&gt; 1" />
+
+        <Control Id="RootLabel" Type="Text" X="25" Y="104" Width="200" Height="12"
+                 NoPrefix="yes" Text="MinGW-w64 根目录：" />
+        <Control Id="RootPath" Type="Edit" X="25" Y="120" Width="250" Height="18"
+                 Property="MINGW64_ROOT" />
+        <Control Id="Browse" Type="PushButton" X="281" Y="120" Width="64" Height="18"
+                 Text="浏览...">
+          <Publish Event="DoAction" Value="BrowseMingw64" />
+        </Control>
+
+        <Control Id="Hint" Type="Text" X="25" Y="150" Width="320" Height="70"
+                 NoPrefix="yes" Text="支持 MSYS2（通常为 C:\msys64\mingw64）、独立 MinGW-w64 等，也可通过环境变量 MATHANIM_MINGW64_ROOT / MINGW64_ROOT 自动定位。安装只写入 include\mathanim、lib 和 bin，不会修改工具链其他文件；卸载时会只移除这些文件。" />
+
+        <Control Id="Install" Type="PushButton" X="236" Y="243" Width="56" Height="17"
+                 Default="yes" Text="安装(&amp;I)">
+          <Publish Event="DoAction" Value="ValidateTarget" Order="1" />
+          <Publish Event="SetTargetPath" Value="[MINGW64_DIR]" Order="2"
+                   Condition="MINGW_VALID = &quot;1&quot;" />
+          <Publish Event="SpawnDialog" Value="InvalidDirDlg" Order="3"
+                   Condition="MINGW_VALID &lt;&gt; &quot;1&quot;" />
+          <Publish Event="EndDialog" Value="Return" Order="4"
+                   Condition="MINGW_VALID = &quot;1&quot;" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17"
+                 Cancel="yes" Text="取消">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Shown when the product is already installed. -->
+      <Dialog Id="MaintenanceDlg" Width="370" Height="270" Title="维护 mathanim MinGW-w64 SDK">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="MathanimBanner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="280" Height="20"
+                 Transparent="yes" NoPrefix="yes" Text="{\MathanimTitle}维护 mathanim MinGW-w64 SDK" />
+        <Control Id="Desc" Type="Text" X="25" Y="62" Width="320" Height="36"
+                 NoPrefix="yes" Text="[ProductName] 已经安装（版本 [ProductVersion]）。你可以卸载它，或取消后通过“修复”重新写入文件。" />
+        <Control Id="PathLabel" Type="Text" X="25" Y="104" Width="320" Height="12"
+                 NoPrefix="yes" Text="当前安装根目录：" />
+        <Control Id="PathValue" Type="Text" X="25" Y="120" Width="320" Height="20"
+                 NoPrefix="yes" Text="[MINGW64_ROOT]" />
+        <Control Id="Uninstall" Type="PushButton" X="212" Y="243" Width="80" Height="17"
+                 Default="yes" Text="卸载(&amp;U)">
+          <Publish Event="Remove" Value="All" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17"
+                 Cancel="yes" Text="取消">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="InvalidDirDlg" Width="260" Height="95" Title="无法安装">
+        <Control Id="Text" Type="Text" X="20" Y="18" Width="222" Height="45"
+                 NoPrefix="yes" Text="[MINGW_ERROR]" />
+        <Control Id="OK" Type="PushButton" X="102" Y="66" Width="56" Height="17"
+                 Default="yes" Cancel="yes" Text="确定">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="CancelDlg" Width="260" Height="85" Title="取消安装">
+        <Control Id="Text" Type="Text" X="48" Y="18" Width="196" Height="30"
+                 NoPrefix="yes" Text="确定要取消 mathanim 的安装吗？" />
+        <Control Id="Yes" Type="PushButton" X="72" Y="57" Width="56" Height="17" Text="是">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+        <Control Id="No" Type="PushButton" X="132" Y="57" Width="56" Height="17"
+                 Default="yes" Cancel="yes" Text="否">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="ProgressDlg" Width="370" Height="270" Title="正在安装 mathanim MinGW-w64 SDK"
+              Modeless="yes">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="MathanimBanner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="330" Height="20"
+                 Transparent="yes" NoPrefix="yes" Text="{\MathanimTitle}正在安装 mathanim MinGW-w64 SDK" />
+        <Control Id="Desc" Type="Text" X="25" Y="66" Width="320" Height="30"
+                 NoPrefix="yes" Text="正在将头文件和链接库写入 MinGW-w64 工具链，请稍候..." />
+        <Control Id="StatusLabel" Type="Text" X="25" Y="108" Width="45" Height="10"
+                 NoPrefix="yes" Text="状态：" />
+        <Control Id="ActionText" Type="Text" X="72" Y="108" Width="280" Height="10">
+          <Subscribe Event="ActionText" Attribute="Text" />
+        </Control>
+        <Control Id="ProgressBar" Type="ProgressBar" X="25" Y="126" Width="320" Height="12"
+                 ProgressBlocks="yes">
+          <Subscribe Event="SetProgress" Attribute="Progress" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17"
+                 Cancel="yes" Text="取消">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="ExitDlg" Width="370" Height="270" Title="mathanim MinGW-w64 SDK 安装完成">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="MathanimBanner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="330" Height="20"
+                 Transparent="yes" NoPrefix="yes" Text="{\MathanimTitle}安装完成" />
+        <Control Id="Desc" Type="Text" X="25" Y="66" Width="320" Height="50"
+                 NoPrefix="yes" Text="mathanim 0.1.0 MinGW-w64 SDK 已成功安装。现在可以直接在 C++ 代码中 #include &lt;mathanim/mathanim.hpp&gt; 并链接 -lmathanim。" />
+        <Control Id="PathLabel" Type="Text" X="25" Y="126" Width="320" Height="12"
+                 NoPrefix="yes" Text="安装根目录：" />
+        <Control Id="Path" Type="Text" X="25" Y="142" Width="320" Height="36"
+                 NoPrefix="yes" Text="[MINGW64_ROOT]" />
+        <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="56" Height="17"
+                 Default="yes" Cancel="yes" Text="完成">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17"
+                 Disabled="yes" Text="取消" />
+      </Dialog>
+
+      <Dialog Id="FatalError" Width="370" Height="270" Title="mathanim 安装失败">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="MathanimBanner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="330" Height="20"
+                 Transparent="yes" NoPrefix="yes" Text="{\MathanimTitle}安装失败" />
+        <Control Id="Desc" Type="Text" X="25" Y="70" Width="320" Height="70"
+                 NoPrefix="yes" Text="mathanim 安装未完成。请检查是否有写入 MinGW-w64 目录的权限，或查看安装日志后重试。" />
+        <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="56" Height="17"
+                 Default="yes" Cancel="yes" Text="关闭">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="UserExit" Width="370" Height="270" Title="mathanim 安装已取消">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="MathanimBanner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="330" Height="20"
+                 Transparent="yes" NoPrefix="yes" Text="{\MathanimTitle}安装已取消" />
+        <Control Id="Desc" Type="Text" X="25" Y="70" Width="320" Height="50"
+                 NoPrefix="yes" Text="已取消 mathanim 的安装，未对 MinGW-w64 目录做任何修改。" />
+        <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="56" Height="17"
+                 Default="yes" Cancel="yes" Text="关闭">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+
+      <InstallUISequence>
+        <Custom Action="DetectMingw64" Before="CostInitialize" />
+        <Show Dialog="TargetDlg" Before="ProgressDlg" Condition="NOT Installed" Overridable="yes" />
+        <Show Dialog="MaintenanceDlg" Before="ProgressDlg" Condition="Installed" Overridable="yes" />
+        <Show Dialog="ProgressDlg" Before="ExecuteAction" Overridable="yes" />
+        <Show Dialog="ExitDlg" OnExit="success" Overridable="yes" />
+        <Show Dialog="FatalError" OnExit="error" Overridable="yes" />
+        <Show Dialog="UserExit" OnExit="cancel" Overridable="yes" />
+      </InstallUISequence>
+    </UI>
+
+    <InstallExecuteSequence>
+      <Custom Action="DetectMingw64" Before="CostInitialize" />
+      <Custom Action="ValidateTarget" After="DetectMingw64"
+              Condition="NOT (REMOVE~=&quot;All&quot;)" />
+      <Custom Action="EnsureValidTarget" After="ValidateTarget"
+              Condition="NOT (REMOVE~=&quot;All&quot;)" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

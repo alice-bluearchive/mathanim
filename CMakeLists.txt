@@ -276,27 +276,17 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/README.md
     DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/mathanim)
 
 # ---------------------------------------------------------------------------
-# ⑤ CPack 打包：Windows MSI（WiX Toolset v4 .NET 工具）
+# ⑤ CPack 打包：Linux TGZ + DEB
 #
-# 先装工具与 UI 扩展（见 README「Windows MSI 安装包」），再运行：
-#   cpack -G WIX --config build/CPackConfig.cmake -B dist
+# Windows 的 MinGW-w64 SDK 安装器（MSI，自动定位工具链）由独立脚本生成：
+#   installer/windows/build.sh    -> dist/mathanim-0.1.0-win64.msi
+# Linux 上对应的自解压安装器：
+#   installer/linux/build.sh      -> dist/mathanim-0.1.0-mingw64-linux-installer.run
+#
+# 这里只保留 Linux 系统级打包：
+#   cpack -G "TGZ;DEB" --config build/CPackConfig.cmake -B dist
 # ---------------------------------------------------------------------------
-if(WIN32)
-    set(CPACK_GENERATOR "WIX")
-    set(CPACK_WIX_VERSION 4)
-    set(CPACK_PACKAGE_NAME "mathanim")
-    set(CPACK_PACKAGE_VENDOR "alice-bluearchive")
-    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Zero-dependency C++ math animation library")
-    set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
-    set(CPACK_PACKAGE_INSTALL_DIRECTORY "mathanim")
-    set(CPACK_PACKAGE_FILE_NAME "mathanim-${PROJECT_VERSION}-win64")
-    # 固定 UpgradeCode：以后的新版本 MSI 靠它升级/替换同一产品的旧版本
-    set(CPACK_WIX_UPGRADE_GUID "FE3B4F39-4FEE-4414-B8C2-4C2EC53C3061")
-    set(CPACK_WIX_ARCHITECTURE "x64")
-    set(CPACK_WIX_INSTALL_SCOPE "perMachine")
-elseif(UNIX AND NOT APPLE)
-    # Linux：.tar.gz（免安装解压即用）+ .deb（Debian/Ubuntu 包）
-    #   cpack -G "TGZ;DEB" --config build/CPackConfig.cmake -B dist
+if(UNIX AND NOT APPLE)
     set(CPACK_GENERATOR "TGZ;DEB")
     set(CPACK_PACKAGE_NAME "mathanim")
     set(CPACK_PACKAGE_VENDOR "alice-bluearchive")
