@@ -88,6 +88,13 @@ bool quiet_output() {
     return q != nullptr && q[0] != '\0' && q[0] != '0';
 }
 
+/// 两个 3D 视角是否完全相同（用于避免每帧重复重投影）
+bool same_view(const View3D& a, const View3D& b) {
+    return a.target.x == b.target.x && a.target.y == b.target.y && a.target.z == b.target.z &&
+           a.yaw_deg == b.yaw_deg && a.pitch_deg == b.pitch_deg && a.distance == b.distance &&
+           a.fov_deg == b.fov_deg && a.viewport.x == b.viewport.x && a.viewport.y == b.viewport.y;
+}
+
 /// 进度条（一行覆盖刷新，\r 回行首）：`  Rendering [####....]  40%  172/429   2.31s`
 void print_progress(const char* label, int done, int total, double elapsed_s) {
     if (quiet_output()) return;
@@ -108,6 +115,88 @@ void print_progress(const char* label, int done, int total, double elapsed_s) {
 Scene::Scene(int width, int height, int fps) : fps_(fps), canvas_(width, height, background_) {
     camera_ = std::make_shared<Camera>(14.0f);  // 默认可视范围 x ∈ [-7, 7]，和 Canvas 默认一致
     camera_snapshot_ = camera_->clone();
+    view3d_ = std::make_shared<View3D>();
+    view3d_snapshot_ = std::make_shared<View3D>(*view3d_);
+    renderer_.set_background(background_);
+}
+
+// ---------------------------------------------------------------------------
+// 3D 相机（场景级）与深度雾化
+// ---------------------------------------------------------------------------
+void Scene::bind_view3d(MobjectPtr m) {
+    auto* o3 = dynamic_cast<Object3D*>(m.get());
+    if (!o3 || !view3d_) return;
+    if (!view3d_explicit_ && !view3d_bound_) {
+        // 场景视角默认采纳第一个加入的 3D 对象自带的视角（兼容"每个对象传自己的 view"）
+        *view3d_ = o3->view();
+        *view3d_snapshot_ = o3->view();
+        view3d_bound_ = true;
+        return;
+    }
+    if (!same_view(o3->view(), *view3d_)) o3->set_view(*view3d_);
+}
+
+void Scene::bind_animation_view(const std::shared_ptr<Animation>& ptr) {
+    if (!ptr || !view3d_) return;
+    if (!view3d_explicit_ && !view3d_bound_) {
+        // 场景还没绑定视角：用 Orbit 的第一个 3D 目标对象的视角作为场景视角
+        ptr->for_each([this](Animation& anim) {
+            auto* orbit = dynamic_cast<Orbit*>(&anim);
+            if (!orbit) return;
+            for (const MobjectPtr& t : orbit->targets()) {
+                if (const auto* o3 = dynamic_cast<const Object3D*>(t.get())) {
+                    *view3d_ = o3->view();
+                    *view3d_snapshot_ = o3->view();
+                    view3d_bound_ = true;
+                    break;
+                }
+            }
+        });
+    }
+    ptr->for_each([this](Animation& anim) {
+        if (auto* orbit = dynamic_cast<Orbit*>(&anim)) orbit->bind_scene_view(view3d_);
+    });
+}
+
+void Scene::sync_view3d() {
+    if (!view3d_) return;
+    for (const auto& o : objects_) {
+        auto* o3 = dynamic_cast<Object3D*>(o.get());
+        if (o3 && !same_view(o3->view(), *view3d_)) o3->set_view(*view3d_);
+    }
+}
+
+Scene& Scene::set_camera_orientation(const View3D& view) {
+    if (!view3d_) return *this;
+    view3d_explicit_ = true;
+    view3d_bound_ = true;
+    *view3d_ = view;
+    *view3d_snapshot_ = view;
+    sync_view3d();
+    // 快照里也同步新视角，避免每帧 restore 后再重投影一次
+    for (std::size_t i = 0; i < objects_.size() && i < snapshots_.size(); ++i) {
+        if (dynamic_cast<Object3D*>(objects_[i].get()) && snapshots_[i]) {
+            snapshots_[i]->copy_state_from(*objects_[i]);
+        }
+    }
+    return *this;
+}
+
+Scene& Scene::set_camera_orientation(float yaw_deg, float pitch_deg) {
+    View3D v = view3d_ ? *view3d_ : View3D{};
+    v.yaw_deg = yaw_deg;
+    v.pitch_deg = std::clamp(pitch_deg, -85.0f, 85.0f);
+    return set_camera_orientation(v);
+}
+
+Scene& Scene::set_fog(float near_depth, float far_depth, float strength) {
+    renderer_.set_fog(near_depth, far_depth, strength);
+    return *this;
+}
+
+Scene& Scene::clear_fog() {
+    renderer_.clear_fog();
+    return *this;
 }
 
 Scene& Scene::set_camera(const Vec2& center, float world_width) {
@@ -128,6 +217,7 @@ void Scene::apply_camera() {
 // ---------------------------------------------------------------------------
 Scene& Scene::add(MobjectPtr m) {
     if (!m) return *this;
+    bind_view3d(m);
     objects_.push_back(m);
     snapshots_.push_back(m->clone());
     return *this;
@@ -147,6 +237,11 @@ Scene& Scene::remove(MobjectPtr m) {
 Scene& Scene::clear_scene() {
     objects_.clear();
     snapshots_.clear();
+    if (!view3d_explicit_ && view3d_) {
+        *view3d_ = View3D{};
+        *view3d_snapshot_ = View3D{};
+        view3d_bound_ = false;
+    }
     return *this;
 }
 
@@ -170,8 +265,11 @@ void Scene::register_animation(const std::shared_ptr<Animation>& ptr) {
         ensure_in_scene(t);
     }
 
-    // 替换式形变：动画结束时把场景里的 target 换成 source（身份一起换）
-    if (auto* rt = dynamic_cast<ReplacementTransform*>(ptr.get())) {
+    // 替换式形变：动画结束时把场景里的 target 换成 source（身份一起换）。
+    // 递归到子动画：Succession 等组合里嵌套的 ReplacementTransform 也要换人。
+    ptr->for_each([this](Animation& anim) {
+        auto* rt = dynamic_cast<ReplacementTransform*>(&anim);
+        if (!rt) return;
         MobjectPtr target = rt->targets().empty() ? nullptr : rt->targets()[0];
         MobjectPtr source = rt->source();
         rt->set_on_finish([this, target, source]() {
@@ -183,7 +281,7 @@ void Scene::register_animation(const std::shared_ptr<Animation>& ptr) {
                 }
             }
         });
-    }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +294,22 @@ void Scene::restore() const {
     // 相机也要还原到初始快照，否则先渲染后面的帧再回头渲染前面的帧，
     // 镜头会停在上一次留下的位置（破坏确定性渲染）
     if (camera_ && camera_snapshot_) camera_->copy_state_from(*camera_snapshot_);
+    // 3D 视角同理：先回到初始视角，时间轴推进里的 Orbit 再把它转到 t 时刻的角度
+    if (view3d_ && view3d_snapshot_) *view3d_ = *view3d_snapshot_;
+}
+
+void Scene::apply_updaters(double t) {
+    struct Walker {
+        static void run(Mobject& m, double time) {
+            m.update_at(time);
+            for (const auto& c : m.children()) {
+                if (c) run(*c, time);
+            }
+        }
+    };
+    for (const auto& o : objects_) {
+        if (o) Walker::run(*o, t);
+    }
 }
 
 void Scene::settle() {
@@ -210,12 +324,16 @@ void Scene::settle() {
         if (anims[i]) anims[i]->interpolate(1.0);
     }
     settled_count_ = anims.size();
+    // Orbit 结束时会把新角度写回场景视角；这里同步给所有 3D 对象（含标签）
+    sync_view3d();
 }
 
 bool Scene::render_frame(const std::string& path, double time) {
     const double t = (time < 0.0) ? duration() : time;
     restore();
     timeline_.apply(t);
+    sync_view3d();
+    apply_updaters(t);
     apply_camera();
     canvas_.clear(background_);
     renderer_.render(objects_, canvas_);
@@ -234,6 +352,8 @@ bool Scene::render_frames(const std::string& dir) {
         const double t = static_cast<double>(i) / static_cast<double>(fps_);
         restore();
         timeline_.apply(t);
+        sync_view3d();
+        apply_updaters(t);
         apply_camera();
         canvas_.clear(background_);
         renderer_.render(objects_, canvas_);
@@ -276,6 +396,8 @@ bool Scene::render(const std::string& path) {
             const double t = static_cast<double>(i) / static_cast<double>(fps_);
             restore();
             timeline_.apply(t);
+            sync_view3d();
+            apply_updaters(t);
             apply_camera();
             canvas_.clear(background_);
             renderer_.render(objects_, canvas_);
@@ -333,6 +455,27 @@ bool Scene::render(const std::string& path) {
     }
 
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// ThreeDScene
+// ---------------------------------------------------------------------------
+ThreeDScene::ThreeDScene(int width, int height, int fps) : Scene(width, height, fps) {}
+
+ThreeDScene& ThreeDScene::set_camera_orientation(float yaw_deg, float pitch_deg) {
+    Scene::set_camera_orientation(yaw_deg, pitch_deg);
+    return *this;
+}
+
+ThreeDScene& ThreeDScene::set_camera_orientation(const View3D& view) {
+    Scene::set_camera_orientation(view);
+    return *this;
+}
+
+ThreeDScene& ThreeDScene::move_camera(float yaw_deg, float pitch_deg, double duration) {
+    // 空 targets 的 Orbit：只驱动场景级 3D 视角，Scene 每帧同步给所有 3D 对象
+    play(Orbit({}, yaw_deg, pitch_deg, duration));
+    return *this;
 }
 
 }  // namespace mathanim

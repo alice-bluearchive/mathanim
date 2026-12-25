@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -48,6 +49,9 @@ MATHANIM_API std::vector<Vec2> morph_points(const std::vector<Vec2>& from,
 // ---------------------------------------------------------------------------
 class MATHANIM_API Mobject {
 public:
+    /// 每帧更新器：参数是对象自身与场景绝对时间（秒，从 0 起算）
+    using Updater = std::function<void(Mobject&, double)>;
+
     virtual ~Mobject() = default;
 
     /// 把自身变成 other 的样子
@@ -111,6 +115,25 @@ public:
     const std::vector<MobjectPtr>& children() const { return children_; }
     void add_child(MobjectPtr child);
 
+    // ---- 几何遍历 ----
+    /// 对自身与子对象的所有局部几何点应用同一变换（用于 ApplyFunction / apply_matrix）
+    virtual Mobject& map_points(const std::function<Vec2(const Vec2&)>& fn);
+    /// 2×2 线性变换作用于本地几何点
+    Mobject& apply_matrix(float m00, float m01, float m10, float m11);
+    /// 世界坐标轴对齐包围盒（含子对象与文字轮廓）；没有几何点时返回 false
+    bool world_bounds(Vec2& lo, Vec2& hi) const;
+
+    // ---- 每帧更新器（updater）----
+    // 渲染顺序：恢复入场快照 → 时间轴推到 t → 调用 updater(t) → 画布绘制。
+    // updater 不参与 copy_state_from（快照还原不会把更新器函数冲掉）。
+    Mobject& add_updater(Updater fn, int index = -1);
+    Mobject& remove_updater(std::size_t index);
+    Mobject& clear_updaters();
+    bool has_updaters() const { return !updaters_.empty(); }
+    std::size_t updater_count() const { return updaters_.size(); }
+    /// 在当前时刻调用全部 updater（Scene 每帧调用；也可手动触发）
+    void update_at(double t);
+
 protected:
     Vec2 position_{0.0f, 0.0f};
     float scale_{1.0f};
@@ -125,6 +148,7 @@ protected:
     std::vector<std::vector<Vec2>> extra_paths_;
     ContourGroup fill_contours_;
     std::vector<MobjectPtr> children_;
+    std::vector<Updater> updaters_;
 };
 
 
@@ -211,6 +235,9 @@ public:
     explicit Group(std::vector<MobjectPtr> children = {});
     std::unique_ptr<Mobject> clone() const override;
     Group& add(MobjectPtr child);
+    /// 子对象逐一同位形变（数量一致时生效），整组 Transform / ApplyMethod 才能真正搬动子对象
+    void interpolate(const Mobject& other, float alpha) override;
+    void blend(const Mobject& a, const Mobject& b, float alpha) override;
 };
 
 }  // namespace mathanim

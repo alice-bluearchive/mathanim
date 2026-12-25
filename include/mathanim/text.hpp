@@ -31,14 +31,18 @@ public:
     /// 载入默认字体集合（从 third_party/fonts 或系统字体目录）
     static std::shared_ptr<FontSet> load_default();
 
-    /// 手动指定各字体（size2 / sans_serif 可省略：没有 size2 时更大的定界符直接纵向拉伸，
-    /// 没有 sans_serif 时 FontFamily::SansSerif 退化成主字体）
+    /// 手动指定各字体（size2 及之后的字体均可省略：没有 size2 时更大的定界符直接纵向拉伸，
+    /// 没有 sans_serif 时 FontFamily::SansSerif 退化成主字体，没有 bold / caligraphic /
+    /// typewriter 时 \mathbf / \mathcal / \mathtt 退化成主字体）
     static std::shared_ptr<FontSet> make(std::shared_ptr<Font> main,
                                          std::shared_ptr<Font> math_italic,
                                          std::shared_ptr<Font> size1,
                                          std::shared_ptr<Font> ams,
                                          std::shared_ptr<Font> size2 = nullptr,
-                                         std::shared_ptr<Font> sans_serif = nullptr);
+                                         std::shared_ptr<Font> sans_serif = nullptr,
+                                         std::shared_ptr<Font> bold = nullptr,
+                                         std::shared_ptr<Font> caligraphic = nullptr,
+                                         std::shared_ptr<Font> typewriter = nullptr);
 
     const std::shared_ptr<Font>& main() const { return main_; }
     const std::shared_ptr<Font>& math_italic() const { return math_italic_; }
@@ -48,6 +52,12 @@ public:
     const std::shared_ptr<Font>& size2() const { return size2_; }
     /// 无衬线字体（KaTeX_SansSerif）：Text 的 FontFamily::SansSerif 使用
     const std::shared_ptr<Font>& sans_serif() const { return sans_serif_; }
+    /// 粗体（KaTeX_Main-Bold）：\mathbf 使用
+    const std::shared_ptr<Font>& bold() const { return bold_; }
+    /// 花体（KaTeX_Caligraphic）：\mathcal 使用
+    const std::shared_ptr<Font>& caligraphic() const { return caligraphic_; }
+    /// 等宽字体（KaTeX_Typewriter）：\mathtt 与 FontFamily::Typewriter 使用
+    const std::shared_ptr<Font>& typewriter() const { return typewriter_; }
 
     /// 回退字体：上面四种字体里都没有的字符（例如中文）用它
     ///
@@ -72,6 +82,9 @@ private:
     std::shared_ptr<Font> ams_;
     std::shared_ptr<Font> size2_;
     std::shared_ptr<Font> sans_serif_;
+    std::shared_ptr<Font> bold_;
+    std::shared_ptr<Font> caligraphic_;
+    std::shared_ptr<Font> typewriter_;
     std::shared_ptr<Font> fallback_;
 };
 
@@ -80,6 +93,7 @@ enum class FontFamily {
     Serif,       ///< KaTeX_Main：带衬线正体（默认）
     SansSerif,   ///< KaTeX_SansSerif：无衬线正体
     MathItalic,  ///< KaTeX_Math-Italic：数学斜体（字母倾斜，数字回退正体）
+    Typewriter,  ///< KaTeX_Typewriter：等宽字体（代码块 / 表格对齐）
 };
 
 /// 文字样式：字号 / 颜色 / 不透明度 / 对齐 / 字体族。
@@ -166,8 +180,10 @@ public:
     float width() const { return width_; }
     /// 排版后的总高度（世界单位，从基线往上）
     float height() const { return height_; }
-    /// 字体族（Serif / SansSerif / MathItalic）
+    /// 字体族（Serif / SansSerif / MathItalic / Typewriter）
     FontFamily family() const { return family_; }
+    /// 使用的字体集合（DecimalNumber 克隆 / 重建时需要）
+    const std::shared_ptr<FontSet>& fonts() const { return fonts_; }
 
     Text& set_content(std::string content);
     Text& set_font_size(float size);
@@ -183,6 +199,8 @@ public:
 
     /// 每个字形是一组轮廓（组内 even-odd，字形之间互不影响）
     std::vector<ContourGroup> fill_groups() const override;
+    /// 字形轮廓逐点变形（ApplyFunction / apply_matrix 对文字生效）
+    Mobject& map_points(const std::function<Vec2(const Vec2&)>& fn) override;
 
 private:
     void rebuild();
@@ -249,6 +267,7 @@ public:
     void copy_state_from(const Mobject& other) override;
 
     std::vector<ContourGroup> fill_groups() const override;
+    Mobject& map_points(const std::function<Vec2(const Vec2&)>& fn) override;
 
 private:
     void rebuild();

@@ -2,11 +2,13 @@
 
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "mathanim/animation.hpp"
 #include "mathanim/export.hpp"
 #include "mathanim/mobject.hpp"
+#include "mathanim/text.hpp"
 
 namespace mathanim {
 
@@ -44,12 +46,30 @@ struct MATHANIM_API View3D {
     static View3D with_angles(const View3D& base, float yaw_deg, float pitch_deg);
 };
 
-/// 能绑定 3D 视角的对象接口（Axes3D / SpaceCurve / 以后的 Surface3D …）
+/// 3D 渲染图元：交给 Renderer 按深度全局排序后绘制（坐标均为世界坐标）
+///
+/// 所有 3D 对象（Surface3D / Polyhedron3D / SpaceCurve / Arrow3D / Axes3D / Label3D）
+/// 不再各自整块绘制，而是拆成图元放进同一个批次：远的面先画、近的后画，
+/// 因此不同对象之间也能正确互相遮挡（例如穿过立方体的空间曲线）。
+struct MATHANIM_API Primitive3D {
+    float depth{0.0f};          ///< 相机空间深度（越大越远）
+    bool fill{false};           ///< 是否填充 contours
+    ContourGroup contours;      ///< 填充轮廓组（even-odd）
+    Color color{WHITE};         ///< 填充色（已乘对象不透明度）
+    std::vector<Vec2> points;   ///< 描边折线（世界坐标）
+    float stroke_width{0.0f};   ///< 0 = 不描边
+    Color stroke_color{WHITE};  ///< 描边色（已乘对象不透明度）
+};
+
+/// 能绑定 3D 视角的对象接口（Axes3D / SpaceCurve / Surface3D / Polyhedron3D / Arrow3D / Label3D）
 class MATHANIM_API Object3D {
 public:
     virtual ~Object3D() = default;
     virtual void set_view(const View3D& view) = 0;
     virtual const View3D& view() const = 0;
+    /// 收集当前帧的 3D 渲染图元（世界坐标 + 深度），供 Renderer 全局深度排序与雾化。
+    /// 默认空实现：没有实现的对象退化为不参与 3D 批次。
+    virtual void collect_primitives_3d(std::vector<Primitive3D>& out) const { (void)out; }
 };
 
 /// 3D 坐标系：x（红）/ y（绿）/ z（蓝）三根轴 + 可选 xy 平面网格
@@ -71,6 +91,7 @@ public:
 
     void set_view(const View3D& view) override;
     const View3D& view() const override { return view_; }
+    void collect_primitives_3d(std::vector<Primitive3D>& out) const override;
     std::unique_ptr<Mobject> clone() const override;
 
 private:
@@ -93,6 +114,7 @@ public:
 
     void set_view(const View3D& view) override;
     const View3D& view() const override { return view_; }
+    void collect_primitives_3d(std::vector<Primitive3D>& out) const override;
     std::unique_ptr<Mobject> clone() const override;
 
 private:
@@ -103,6 +125,7 @@ private:
     double t1_{1.0};
     int samples_{128};
     View3D view_;
+    std::vector<float> sample_depths_;  ///< 各采样点的相机深度（图元排序用）
 };
 
 /// Surface3D 的填充方式（用户可选的"填充方式"）
@@ -164,6 +187,7 @@ public:
 
     void set_view(const View3D& view) override;
     const View3D& view() const override { return view_; }
+    void collect_primitives_3d(std::vector<Primitive3D>& out) const override;
 
     void copy_state_from(const Mobject& other) override;
     std::unique_ptr<Mobject> clone() const override;
@@ -189,18 +213,168 @@ private:
     std::vector<Vec3> verts_;                          ///< (nu+1) × (nv+1)，行优先 v
     std::vector<std::shared_ptr<PathMobject>> faces_;  ///< 按面编号 0 .. nu*nv-1 固定
     std::vector<std::size_t> order_;                   ///< 当前可见面的绘制顺序（远 → 近）
+    std::vector<float> face_depths_;                   ///< 各面相机深度（与 faces_ 同下标）
 };
+
+/// 凸多面体（Manim Polyhedron 的通用版）：任意顶点表 + 面表（每面 3~N 个顶点下标）。
+///
+/// 面顶点顺序只需沿多边形外围排列（顺/逆时针都行）：内部按"法向指向质心外侧"
+/// 自动定向，再按画家算法从远到近排序、Lambert 光照与可选描边。
+class MATHANIM_API Polyhedron3D : public Mobject, public Object3D {
+public:
+    Polyhedron3D(std::vector<Vec3> vertices, std::vector<std::vector<int>> faces,
+                 const View3D& view, const Color& color = BLUE, float edge_width = 0.012f,
+                 const Color& edge_color = Color{1.0f, 1.0f, 1.0f, 0.35f});
+
+    Polyhedron3D& set_shading(bool enabled);
+    Polyhedron3D& set_light(const Vec3& toward_light);
+    Polyhedron3D& set_ambient(float ambient);
+    Polyhedron3D& set_edges(float width, const Color& color);
+    Mobject& set_color(const Color& c) override;
+
+    std::size_t face_count() const { return faces_.size(); }
+    std::size_t visible_face_count() const { return order_.size(); }
+    /// 当前绘制顺序：从远到近排列的面编号
+    const std::vector<std::size_t>& depth_order() const { return order_; }
+
+    void set_view(const View3D& view) override;
+    const View3D& view() const override { return view_; }
+    void collect_primitives_3d(std::vector<Primitive3D>& out) const override;
+
+    void copy_state_from(const Mobject& other) override;
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void build_faces();
+    void rebuild();
+
+    std::vector<Vec3> verts_;
+    std::vector<std::vector<int>> face_ids_;
+    View3D view_;
+    float edge_width_{0.012f};
+    Color edge_color_{1.0f, 1.0f, 1.0f, 0.35f};
+    bool shading_{true};
+    Vec3 light_{0.35f, -0.55f, 0.75f};
+    float ambient_{0.32f};
+
+    std::vector<std::shared_ptr<PathMobject>> faces_;
+    std::vector<std::size_t> order_;
+    std::vector<float> face_depths_;  ///< 各面相机深度（与 faces_ 同下标）
+};
+
+/// 空间箭头：start → end 的 3D 直线 + 四翼箭头头部（投影成 2D 描边）
+class MATHANIM_API Arrow3D : public PathMobject, public Object3D {
+public:
+    Arrow3D(const Vec3& start, const Vec3& end, const View3D& view, const Color& color = YELLOW,
+            float width = 0.04f, float head_length = 0.4f, float head_width = 0.22f);
+
+    void set_view(const View3D& view) override;
+    const View3D& view() const override { return view_; }
+    void collect_primitives_3d(std::vector<Primitive3D>& out) const override;
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void rebuild();
+
+    Vec3 start_{0.0f, 0.0f, 0.0f};
+    Vec3 end_{0.0f, 0.0f, 1.0f};
+    View3D view_;
+    float head_length_{0.4f};
+    float head_width_{0.22f};
+    std::vector<float> line_depths_;                   ///< points_ 各端点深度
+    std::vector<std::vector<float>> extra_depths_;     ///< extra_paths_ 各点深度
+};
+
+/// 3D 文字标签：把 2D Text 贴在 3D 锚点的投影位置，随视角变化自动重投影。
+///
+/// 绑定到场景级 3D 相机后（add 进 Scene，随后 set_camera_orientation / Orbit 都生效），
+/// 标签会自动跟随锚点的投影位置；`set_offset` 可在屏幕平面上微调偏移。
+class MATHANIM_API Label3D : public Text, public Object3D {
+public:
+    Label3D(const std::string& text, const Vec3& anchor, const View3D& view,
+            const Color& color = WHITE, float font_size = 0.4f);
+
+    /// 更换 3D 锚点（3D 世界坐标）
+    Label3D& set_anchor(const Vec3& anchor);
+    /// 屏幕偏移（世界单位，相对锚点投影位置）
+    Label3D& set_offset(const Vec2& offset);
+    const Vec3& anchor() const { return anchor_; }
+    const Vec2& offset() const { return offset_; }
+
+    void set_view(const View3D& view) override;
+    const View3D& view() const override { return view_; }
+    void collect_primitives_3d(std::vector<Primitive3D>& out) const override;
+
+    std::unique_ptr<Mobject> clone() const override;
+    void copy_state_from(const Mobject& other) override;
+
+private:
+    void reposition();
+
+    Vec3 anchor_{0.0f, 0.0f, 0.0f};
+    Vec2 offset_{0.0f, 0.0f};
+    View3D view_;
+};
+
+// ---- 3D 常用对象工厂 ----
+
+/// 球面：参数化经纬网格 + 背面剔除 + Lambert 光照（radius 为球半径）
+MATHANIM_API std::shared_ptr<Surface3D> make_sphere(
+    const Vec3& center, float radius, const View3D& view, const Color& color = BLUE,
+    int nu = 28, int nv = 18, float edge_width = 0.0f);
+
+/// 立方体：size 为棱长，以 center 为中心（6 个四边形面，自动定向 / 剔除背面）
+MATHANIM_API std::shared_ptr<Polyhedron3D> make_cube(const Vec3& center, float size,
+                                                     const View3D& view,
+                                                     const Color& color = BLUE,
+                                                     float edge_width = 0.012f);
+
+/// 正四面体 / 正八面体 / 正二十面体 / 正十二面体（radius 为外接球半径）
+MATHANIM_API std::shared_ptr<Polyhedron3D> make_tetrahedron(const Vec3& center, float radius,
+                                                            const View3D& view,
+                                                            const Color& color = YELLOW,
+                                                            float edge_width = 0.012f);
+MATHANIM_API std::shared_ptr<Polyhedron3D> make_octahedron(const Vec3& center, float radius,
+                                                           const View3D& view,
+                                                           const Color& color = RED,
+                                                           float edge_width = 0.012f);
+MATHANIM_API std::shared_ptr<Polyhedron3D> make_icosahedron(const Vec3& center, float radius,
+                                                            const View3D& view,
+                                                            const Color& color = CYAN,
+                                                            float edge_width = 0.012f);
+MATHANIM_API std::shared_ptr<Polyhedron3D> make_dodecahedron(const Vec3& center, float radius,
+                                                             const View3D& view,
+                                                             const Color& color = GREEN,
+                                                             float edge_width = 0.012f);
+
+/// 3D 箭头（返回可继续 set_stroke 的 PathMobject 派生态）
+MATHANIM_API std::shared_ptr<Arrow3D> make_arrow3d(const Vec3& start, const Vec3& end,
+                                                   const View3D& view,
+                                                   const Color& color = YELLOW,
+                                                   float width = 0.04f);
+
+/// 3D 文字标签：把 2D Text 摆到 pos 投影后的屏幕位置，返回 Label3D：
+/// 绑定场景级 3D 相机后，Orbit / set_camera_orientation 期间标签会自动跟随锚点重投影。
+MATHANIM_API std::shared_ptr<Label3D> make_label3d(const std::string& text, const Vec3& pos,
+                                                   const View3D& view,
+                                                   const Color& color = WHITE,
+                                                   float font_size = 0.4f);
 
 /// 环绕视角动画：把一组 3D 对象一起从当前 (yaw, pitch) 转到 (to_yaw, to_pitch)。
 /// 距离 / target / 视场 / 投影框沿用开始时的 View3D；角度按当前缓动插值。
 ///
 ///   scene.play(Orbit({axes, helix}, -55.0f, 30.0f), 4.0);
 ///
+/// 绑定场景级 3D 相机后（Scene::play 自动调用 bind_scene_view），旋转结果会同步写回
+/// 场景视角并传播到场景里所有 Object3D（含未列进 targets 的 Label3D）。
 /// 注意：Orbit 会把传入的对象都作为 targets，别再同时对同一对象并行别的驱动动画。
 class MATHANIM_API Orbit : public Animation {
 public:
     Orbit(const std::vector<MobjectPtr>& objects, float to_yaw_deg, float to_pitch_deg,
           double duration = 1.0);
+
+    /// 绑定场景级 3D 视角（Scene::play 自动调用）
+    void bind_scene_view(const std::shared_ptr<View3D>& view) { scene_view_ = view; }
 
     std::shared_ptr<Animation> clone() const override;
     void recapture_start() override;
@@ -213,6 +387,7 @@ private:
     float from_pitch_{0.0f};
     View3D base_view_{};
     bool has_view_{false};
+    std::weak_ptr<View3D> scene_view_;  ///< 场景视角（绑定后旋转结果写回这里）
 };
 
 }  // namespace mathanim

@@ -216,6 +216,123 @@ void Mobject::add_child(MobjectPtr child) {
     if (child) children_.push_back(std::move(child));
 }
 
+Mobject& Mobject::map_points(const std::function<Vec2(const Vec2&)>& fn) {
+    if (!fn) return *this;
+    for (Vec2& p : points_) p = fn(p);
+    for (auto& sub : extra_paths_) {
+        for (Vec2& p : sub) p = fn(p);
+    }
+    for (auto& group : fill_contours_) {
+        for (Vec2& p : group) p = fn(p);
+    }
+    for (auto& child : children_) {
+        if (child) child->map_points(fn);
+    }
+    return *this;
+}
+
+Mobject& Mobject::apply_matrix(float m00, float m01, float m10, float m11) {
+    return map_points([=](const Vec2& p) {
+        return Vec2{m00 * p.x + m01 * p.y, m10 * p.x + m11 * p.y};
+    });
+}
+
+namespace {
+
+/// 递归收集对象自身及各层子对象的几何点（先换算到世界坐标）
+template <typename Emit>
+bool collect_bounds(const Mobject& m, const Vec2& parent_pos, float parent_scale,
+                    float parent_angle, Vec2& lo, Vec2& hi, Emit&& emit) {
+    const float pc = std::cos(parent_angle);
+    const float ps = std::sin(parent_angle);
+    const Vec2 scaled_parent{parent_pos.x * parent_scale, parent_pos.y * parent_scale};
+    const Vec2 eff_pos{scaled_parent.x * pc - scaled_parent.y * ps + m.position().x,
+                       scaled_parent.x * ps + scaled_parent.y * pc + m.position().y};
+    const float scale = parent_scale * m.scale_factor();
+    const float angle = parent_angle + m.rotation();
+    const float c = std::cos(angle);
+    const float s = std::sin(angle);
+    auto to_world = [&](const Vec2& p) {
+        const Vec2 q{p.x * scale, p.y * scale};
+        return Vec2{q.x * c - q.y * s + eff_pos.x, q.x * s + q.y * c + eff_pos.y};
+    };
+
+    bool any = false;
+    auto add = [&](const Vec2& local) {
+        emit(to_world(local));
+        any = true;
+    };
+    for (const Vec2& p : m.points()) add(p);
+    for (const auto& sub : m.extra_paths()) {
+        for (const Vec2& p : sub) add(p);
+    }
+    for (const ContourGroup& group : m.fill_groups()) {
+        for (const Contour& contour : group) {
+            for (const Vec2& p : contour) add(p);
+        }
+    }
+    for (const auto& child : m.children()) {
+        if (child) {
+            if (collect_bounds(*child, eff_pos, scale, angle, lo, hi, emit)) any = true;
+        }
+    }
+    return any;
+}
+
+}  // namespace
+
+bool Mobject::world_bounds(Vec2& lo, Vec2& hi) const {
+    bool first = true;
+    bool any = collect_bounds(*this, Vec2{0.0f, 0.0f}, 1.0f, 0.0f, lo, hi, [&](const Vec2& p) {
+        if (first) {
+            lo = hi = p;
+            first = false;
+        } else {
+            lo.x = std::min(lo.x, p.x);
+            lo.y = std::min(lo.y, p.y);
+            hi.x = std::max(hi.x, p.x);
+            hi.y = std::max(hi.y, p.y);
+        }
+    });
+    // 无几何点的对象（ValueTracker 之类）用位置兜底
+    if (!any) {
+        lo = hi = position_;
+        return false;
+    }
+    return true;
+}
+
+Mobject& Mobject::add_updater(Updater fn, int index) {
+    if (!fn) return *this;
+    if (index < 0 || static_cast<std::size_t>(index) >= updaters_.size()) {
+        updaters_.push_back(std::move(fn));
+    } else {
+        updaters_.insert(updaters_.begin() + index, std::move(fn));
+    }
+    return *this;
+}
+
+Mobject& Mobject::remove_updater(std::size_t index) {
+    if (index < updaters_.size()) {
+        updaters_.erase(updaters_.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+    return *this;
+}
+
+Mobject& Mobject::clear_updaters() {
+    updaters_.clear();
+    return *this;
+}
+
+void Mobject::update_at(double t) {
+    if (updaters_.empty()) return;
+    // 拷贝一份再遍历：updater 里可能会 add_updater / clear_updaters
+    const std::vector<Updater> snapshot = updaters_;
+    for (const Updater& fn : snapshot) {
+        if (fn) fn(*this, t);
+    }
+}
+
 std::vector<Vec2> Mobject::world_points() const {
     std::vector<Vec2> out;
     out.reserve(points_.size());
@@ -292,6 +409,30 @@ std::unique_ptr<Mobject> Group::clone() const {
 Group& Group::add(MobjectPtr child) {
     if (child) children_.push_back(std::move(child));
     return *this;
+}
+
+void Group::interpolate(const Mobject& other, float alpha) {
+    Mobject::interpolate(other, alpha);
+    const auto* g = dynamic_cast<const Group*>(&other);
+    if (g && g->children_.size() == children_.size()) {
+        for (std::size_t i = 0; i < children_.size(); ++i) {
+            if (children_[i] && g->children_[i]) children_[i]->interpolate(*g->children_[i], alpha);
+        }
+    }
+}
+
+void Group::blend(const Mobject& a, const Mobject& b, float alpha) {
+    Mobject::blend(a, b, alpha);
+    const auto* ga = dynamic_cast<const Group*>(&a);
+    const auto* gb = dynamic_cast<const Group*>(&b);
+    if (ga && gb && ga->children_.size() == children_.size() &&
+        gb->children_.size() == children_.size()) {
+        for (std::size_t i = 0; i < children_.size(); ++i) {
+            if (children_[i] && ga->children_[i] && gb->children_[i]) {
+                children_[i]->blend(*ga->children_[i], *gb->children_[i], alpha);
+            }
+        }
+    }
 }
 
 }  // namespace mathanim

@@ -149,6 +149,67 @@ private:
     float start_angle_;
 };
 
+/// 虚线：沿 start→end 按 dash / gap 拆成多段独立描边（不填充）
+class MATHANIM_API DashedLine : public PathMobject {
+public:
+    DashedLine(const Vec2& start, const Vec2& end, float dash = 0.14f, float gap = 0.09f,
+               const Color& color = WHITE, float width = 0.03f);
+
+    const Vec2& start() const { return start_; }
+    const Vec2& end() const { return end_; }
+    std::size_t dash_count() const { return extra_paths_.size(); }
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    Vec2 start_{0.0f, 0.0f};
+    Vec2 end_{0.0f, 0.0f};
+    float dash_{0.14f};
+    float gap_{0.09f};
+};
+
+/// 星形：尖角与外角交替的 2n 边形（默认五角星，首个尖角朝上）
+class MATHANIM_API Star : public PathMobject {
+public:
+    explicit Star(int points = 5, float outer_radius = 1.0f, float inner_radius = 0.45f,
+                  float start_angle = 1.5707963f);
+
+    int point_count() const { return spikes_; }
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void rebuild();
+    int spikes_;
+    float outer_radius_;
+    float inner_radius_;
+    float start_angle_;
+};
+
+/// 等边三角形（side 为边长，外接圆半径 side/√3，顶点朝上）
+class MATHANIM_API Triangle : public RegularPolygon {
+public:
+    explicit Triangle(float side = 1.0f);
+    float side() const { return side_; }
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    float side_;
+};
+
+/// 包围框（Manim SurroundingRectangle）：按目标当前世界包围盒向外扩 buff 画一个描边矩形。
+/// 注意它在构造时取包围盒快照；目标之后移动了需要重新构造或自行 Shift。
+class MATHANIM_API SurroundingRectangle : public PathMobject {
+public:
+    explicit SurroundingRectangle(MobjectPtr target, float buff = 0.25f,
+                                  const Color& color = YELLOW, float width = 0.04f);
+
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    Vec2 lo_{0.0f, 0.0f};
+    Vec2 hi_{0.0f, 0.0f};
+    float buff_{0.25f};
+};
+
 /// 便捷工厂：返回可链式调用的句柄（方案 §1.3 的用户 API）
 MATHANIM_API MobjectHandle make_circle(float radius = 1.0f);
 MATHANIM_API MobjectHandle make_square(float side = 1.0f);
@@ -161,5 +222,14 @@ MATHANIM_API MobjectHandle make_brace(const Vec2& start, const Vec2& end, float 
                                       float width = 0.04f);
 MATHANIM_API MobjectHandle make_polygon(std::vector<Vec2> vertices);
 MATHANIM_API MobjectHandle make_regular_polygon(int n = 6, float radius = 1.0f);
+MATHANIM_API MobjectHandle make_dashed_line(const Vec2& start, const Vec2& end, float dash = 0.14f,
+                                             float gap = 0.09f, const Color& color = WHITE,
+                                             float width = 0.03f);
+MATHANIM_API MobjectHandle make_star(int points = 5, float outer_radius = 1.0f,
+                                     float inner_radius = 0.45f);
+MATHANIM_API MobjectHandle make_triangle(float side = 1.0f);
+MATHANIM_API MobjectHandle make_surrounding_rectangle(MobjectPtr target, float buff = 0.25f,
+                                                       const Color& color = YELLOW,
+                                                       float width = 0.04f);
 
 }  // namespace mathanim

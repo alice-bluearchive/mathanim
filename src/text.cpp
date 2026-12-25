@@ -644,29 +644,35 @@ const std::map<std::string, char32_t>& command_table() {
 }
 
 /// 在字体集合里找字形（按优先级回退）
-/// 字体回退顺序表：prefer = 0 主字体 / 1 数学斜体 / 2 Size1 / 3 AMS
+/// 字体回退顺序表：
+///   prefer = 0 主字体 / 1 数学斜体 / 2 Size1（大算符）/ 3 AMS（\mathbb 黑体）
+///            4 Main-Bold（\mathbf）/ 5 Caligraphic（\mathcal）/ 6 Typewriter（\mathtt）
 const int* font_order(int prefer) {
-    static const int kOrder[4][4] = {
-        {0, 3, 2, 1},  // 主字体优先
-        {1, 0, 3, 2},  // 斜体优先
-        {2, 3, 0, 1},  // Size1 优先
-        {3, 0, 2, 1},  // AMS 优先
+    static const int kOrder[7][7] = {
+        {0, 3, 2, 1, 4, 5, 6},  // 主字体优先
+        {1, 0, 3, 2, 4, 5, 6},  // 斜体优先
+        {2, 3, 0, 1, 4, 5, 6},  // Size1 优先（求和 / 积分等大算符）
+        {3, 0, 2, 1, 4, 5, 6},  // AMS 优先（黑板粗体）
+        {4, 0, 3, 2, 1, 5, 6},  // 粗体优先
+        {5, 0, 3, 2, 1, 4, 6},  // 花体优先
+        {6, 0, 3, 2, 1, 4, 5},  // 等宽优先
     };
-    return kOrder[std::clamp(prefer, 0, 3)];
+    return kOrder[std::clamp(prefer, 0, 6)];
 }
 
-/// 按回退顺序遍历四种字体（最后再试回退字体）
+/// 按回退顺序遍历全部字体（最后再试回退字体）
 template <typename F>
 void for_each_font(const FontSet& fonts, int prefer, F&& fn) {
-    const std::shared_ptr<Font>* order[4] = {&fonts.main(), &fonts.math_italic(),
-                                              &fonts.size1(), &fonts.ams()};
+    const std::shared_ptr<Font>* order[7] = {
+        &fonts.main(),       &fonts.math_italic(), &fonts.size1(), &fonts.ams(),
+        &fonts.bold(),       &fonts.caligraphic(), &fonts.typewriter()};
     const int* seq = font_order(prefer);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 7; ++i) {
         const std::shared_ptr<Font>& f = *order[seq[i]];
         if (!f) continue;
         fn(*f);
     }
-    // 回退字体：四种都没有的字符（比如中文）用它
+    // 回退字体：上面字体都没有的字符（比如中文）用它
     if (fonts.fallback()) fn(*fonts.fallback());
 }
 
@@ -1146,12 +1152,25 @@ private:
         }
 
         // ---- 字体切换 ----
-        // \mathrm / \mathbf / \mathbb / \mathcal / \operatorname → 正体（主字体）
-        // （黑板体、粗体当前字体没有，退化成主字体正体；\mathit 用数学斜体）
+        // \mathbb → AMS 黑板粗体（KaTeX_AMS，R 等大写字母是双线体）
+        // \mathbf → Main-Bold；\mathcal → Caligraphic 花体；\mathtt → Typewriter 等宽
+        // \mathrm / \operatorname → 主字体正体；\mathit → 数学斜体
         if (name == "mathbb" || name == "mathbf" || name == "mathrm" || name == "mathit" ||
-            name == "mathcal" || name == "operatorname") {
+            name == "mathcal" || name == "mathtt" || name == "operatorname") {
+            int prefer = 0;
+            if (name == "mathit") {
+                prefer = 1;
+            } else if (name == "mathbb") {
+                prefer = 3;  // AMS：双线黑板体
+            } else if (name == "mathbf") {
+                prefer = 4;  // Main-Bold
+            } else if (name == "mathcal") {
+                prefer = 5;  // Caligraphic
+            } else if (name == "mathtt") {
+                prefer = 6;  // Typewriter
+            }
             Node inner = parse_script();
-            set_prefer(inner, name == "mathit" ? 1 : 0);
+            set_prefer(inner, prefer);
             if (name == "operatorname") {
                 inner.cls = AtomClass::Op;  // 和 \sin 一样是算符原子
                 inner.limits = false;
@@ -2162,7 +2181,10 @@ std::shared_ptr<Font> find_font(const char* filename) {
 std::shared_ptr<FontSet> FontSet::make(std::shared_ptr<Font> main, std::shared_ptr<Font> math_italic,
                                         std::shared_ptr<Font> size1, std::shared_ptr<Font> ams,
                                         std::shared_ptr<Font> size2,
-                                        std::shared_ptr<Font> sans_serif) {
+                                        std::shared_ptr<Font> sans_serif,
+                                        std::shared_ptr<Font> bold,
+                                        std::shared_ptr<Font> caligraphic,
+                                        std::shared_ptr<Font> typewriter) {
     auto set = std::shared_ptr<FontSet>(new FontSet());
     set->main_ = std::move(main);
     set->math_italic_ = std::move(math_italic);
@@ -2170,6 +2192,9 @@ std::shared_ptr<FontSet> FontSet::make(std::shared_ptr<Font> main, std::shared_p
     set->ams_ = std::move(ams);
     set->size2_ = std::move(size2);
     set->sans_serif_ = std::move(sans_serif);
+    set->bold_ = std::move(bold);
+    set->caligraphic_ = std::move(caligraphic);
+    set->typewriter_ = std::move(typewriter);
     return set;
 }
 
@@ -2182,7 +2207,10 @@ std::shared_ptr<FontSet> FontSet::load_default() {
     auto set = make(find_font("KaTeX_Main-Regular.ttf"), find_font("KaTeX_Math-Italic.ttf"),
                     find_font("KaTeX_Size1-Regular.ttf"), find_font("KaTeX_AMS-Regular.ttf"),
                     find_font("KaTeX_Size2-Regular.ttf"),
-                    find_font("KaTeX_SansSerif-Regular.ttf"));
+                    find_font("KaTeX_SansSerif-Regular.ttf"),
+                    find_font("KaTeX_Main-Bold.ttf"),
+                    find_font("KaTeX_Caligraphic-Regular.ttf"),
+                    find_font("KaTeX_Typewriter-Regular.ttf"));
 
     // 兜底：至少要有一个主字体
     if (!set->main_) {
@@ -2219,6 +2247,8 @@ void Text::rebuild() {
         base = fonts_->sans_serif();
     } else if (family_ == FontFamily::MathItalic && fonts_->math_italic()) {
         base = fonts_->math_italic();
+    } else if (family_ == FontFamily::Typewriter && fonts_->typewriter()) {
+        base = fonts_->typewriter();
     }
 
     float x = 0.0f;
@@ -2340,12 +2370,24 @@ std::unique_ptr<Mobject> Text::clone() const {
 void Text::copy_state_from(const Mobject& other) {
     Mobject::copy_state_from(other);
     if (const auto* t = dynamic_cast<const Text*>(&other)) {
+        content_ = t->content_;
         groups_ = t->groups_;
         glyph_slots_ = t->glyph_slots_;
         width_ = t->width_;
         height_ = t->height_;
         family_ = t->family_;
     }
+}
+
+Mobject& Text::map_points(const std::function<Vec2(const Vec2&)>& fn) {
+    if (!fn) return *this;
+    Mobject::map_points(fn);
+    for (ContourGroup& group : groups_) {
+        for (Contour& contour : group) {
+            for (Vec2& p : contour) p = fn(p);
+        }
+    }
+    return *this;
 }
 
 // ---------------------------------------------------------------------------
@@ -2471,6 +2513,17 @@ void MathText::copy_state_from(const Mobject& other) {
         width_ = t->width_;
         height_ = t->height_;
     }
+}
+
+Mobject& MathText::map_points(const std::function<Vec2(const Vec2&)>& fn) {
+    if (!fn) return *this;
+    Mobject::map_points(fn);
+    for (ContourGroup& group : groups_) {
+        for (Contour& contour : group) {
+            for (Vec2& p : contour) p = fn(p);
+        }
+    }
+    return *this;
 }
 
 // ---------------------------------------------------------------------------

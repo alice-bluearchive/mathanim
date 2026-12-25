@@ -74,6 +74,12 @@ public:
     /// 画面上）；形变类动画不需要（它们的起点就是上一个动画的终点）。
     virtual bool defines_prestate() const { return false; }
 
+    /// 递归访问自身及其子动画（组合动画覆写；Scene 用它给嵌套的
+    /// ReplacementTransform 注册身份替换回调，并统一登记目标对象）
+    virtual void for_each(const std::function<void(Animation&)>& fn) {
+        if (fn) fn(*this);
+    }
+
 protected:
     std::vector<MobjectPtr> targets_;
     double duration_{1.0};
@@ -278,6 +284,228 @@ private:
     std::shared_ptr<Mobject> start_snapshot_;
     std::shared_ptr<Mobject> end_snapshot_;
     float factor_{1.0f};
+};
+
+// ===========================================================================
+// 组合动画（Manim Composition）
+//
+// 把若干子动画包成单个 Animation：可以再交给 Scene::play（含嵌套），
+// 也可以用 scene.play_lagged、Orbit 等与之混排。组合自身默认线性缓动，
+// 各子动画仍按自己的缓动（默认 smooth_step）推进，不会双重缓动。
+// ===========================================================================
+class MATHANIM_API Composite : public Animation {
+public:
+    explicit Composite(std::vector<std::shared_ptr<Animation>> children = {},
+                       double duration = 0.0);
+    void recapture_start() override;
+    bool defines_prestate() const override;
+    void finalize() override;
+    void for_each(const std::function<void(Animation&)>& fn) override;
+    const std::vector<std::shared_ptr<Animation>>& children() const { return children_; }
+
+protected:
+    /// 子动画目标并集写入 targets_（去重、保序）
+    void collect_targets();
+    /// 重新捕获子动画起点；step_through=true 时逐个推进到结尾（顺序型组合用）
+    void recapture_children(bool step_through);
+    std::vector<std::shared_ptr<Animation>> clone_children() const;
+
+    std::vector<std::shared_ptr<Animation>> children_;
+};
+
+/// 串行组合：依次播完每个子动画，总时长默认等于各子动画时长之和
+class MATHANIM_API Succession : public Composite {
+public:
+    explicit Succession(std::vector<std::shared_ptr<Animation>> children,
+                        double duration = -1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+
+private:
+    std::vector<double> starts_;
+    double total_{0.0};
+};
+
+/// 并行组合：同一时刻开始，总时长默认取最长子动画
+class MATHANIM_API AnimationGroup : public Composite {
+public:
+    explicit AnimationGroup(std::vector<std::shared_ptr<Animation>> children,
+                            double duration = -1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void interpolate(double alpha) override;
+
+private:
+    double total_{0.0};
+};
+
+/// 错开启动：第 i 个子动画在 i × lag_ratio × 首个子动画时长 处开始
+class MATHANIM_API LaggedStart : public Composite {
+public:
+    explicit LaggedStart(std::vector<std::shared_ptr<Animation>> children,
+                         double lag_ratio = 0.05);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+    double lag_ratio() const { return lag_ratio_; }
+
+private:
+    double lag_ratio_{0.05};
+    std::vector<double> starts_;
+    double total_{0.0};
+};
+
+/// 变速包装：speed_factor > 1 更快（总时长 = 子动画时长 / speed_factor）
+class MATHANIM_API SpeedModifier : public Composite {
+public:
+    explicit SpeedModifier(std::shared_ptr<Animation> anim, float speed_factor = 1.0f);
+    std::shared_ptr<Animation> clone() const override;
+    void interpolate(double alpha) override;
+    float speed_factor() const { return speed_factor_; }
+
+private:
+    float speed_factor_{1.0f};
+};
+
+/// 往返包装：正放一遍再倒放回来（总时长 = 2 × 子动画时长）
+class MATHANIM_API ThereAndBack : public Composite {
+public:
+    explicit ThereAndBack(std::shared_ptr<Animation> anim);
+    std::shared_ptr<Animation> clone() const override;
+    void interpolate(double alpha) override;
+};
+
+/// 便捷构造：把按值传入的动画克隆成指针列表
+template <typename... Args>
+std::vector<std::shared_ptr<Animation>> animation_list(Args&&... anims) {
+    std::vector<std::shared_ptr<Animation>> v;
+    v.reserve(sizeof...(Args));
+    (v.push_back(std::forward<Args>(anims).clone()), ...);
+    return v;
+}
+
+/// Manim 对照：Succession(a, b, c) / AnimationGroup(a, b) / LaggedStart(0.1, a, b)
+template <typename... Args>
+Succession succession(Args&&... anims) {
+    return Succession(animation_list(std::forward<Args>(anims)...));
+}
+template <typename... Args>
+AnimationGroup animation_group(Args&&... anims) {
+    return AnimationGroup(animation_list(std::forward<Args>(anims)...));
+}
+template <typename... Args>
+LaggedStart lagged_start(double lag_ratio, Args&&... anims) {
+    return LaggedStart(animation_list(std::forward<Args>(anims)...), lag_ratio);
+}
+
+/// 按子对象批量错开（Manim LaggedStartMap）：make(item) 必须返回可 clone 的动画
+template <typename MakeFn>
+LaggedStart lagged_start_map(MakeFn&& make, const std::vector<MobjectPtr>& items,
+                             double lag_ratio = 0.1) {
+    std::vector<std::shared_ptr<Animation>> anims;
+    anims.reserve(items.size());
+    for (const MobjectPtr& item : items) {
+        if (item) anims.push_back(make(item).clone());
+    }
+    return LaggedStart(std::move(anims), lag_ratio);
+}
+
+/// 反向写出 / 擦除：Create 的逆过程（沿路径缩回并淡出）
+class MATHANIM_API Uncreate : public Animation {
+public:
+    explicit Uncreate(MobjectPtr target, double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void interpolate(double alpha) override;
+    bool defines_prestate() const override { return true; }
+
+private:
+    float base_opacity_{1.0f};
+};
+
+/// Manim 对照：`Unwrite`
+using Unwrite = Uncreate;
+
+/// 逐子对象显现：把组合体的子对象按顺序依次显示出来
+class MATHANIM_API ShowIncreasingSubsets : public Animation {
+public:
+    explicit ShowIncreasingSubsets(MobjectPtr group, double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+    bool defines_prestate() const override { return true; }
+
+private:
+    void capture();
+    std::vector<float> base_opacities_;
+    bool has_base_{false};
+};
+
+/// 把目标几何点按函数逐点变形（Manim ApplyFunction）：起点 → 逐点映射后的终点
+class MATHANIM_API ApplyFunction : public Animation {
+public:
+    ApplyFunction(MobjectPtr target, std::function<Vec2(const Vec2&)> fn, double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+
+private:
+    std::function<Vec2(const Vec2&)> fn_;
+    std::shared_ptr<Mobject> start_snapshot_;
+    std::shared_ptr<Mobject> end_snapshot_;
+    std::vector<Vec2> from_pts_;
+    std::vector<Vec2> to_pts_;
+    bool pointwise_{false};
+};
+
+/// Manim 对照：`ApplyComplexFunction`（数学上就是把 f(z) 作用在每个点 (x, y) 上）
+using ApplyComplexFunction = ApplyFunction;
+
+/// 把任意"对象 → 原地修改"的方法做成动画（Manim ApplyMethod）
+/// 例：ApplyMethod(circle, [](Mobject& m) { m.shift({1, 0}).set_color(RED); }, 1.0)
+class MATHANIM_API ApplyMethod : public Animation {
+public:
+    ApplyMethod(MobjectPtr target, std::function<void(Mobject&)> method, double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+
+private:
+    std::function<void(Mobject&)> method_;
+    std::shared_ptr<Mobject> start_snapshot_;
+    std::shared_ptr<Mobject> end_snapshot_;
+};
+
+class Circle;
+
+/// 闪光（Manim Flash）：在目标位置扩散一个圆环并淡出
+class MATHANIM_API Flash : public Animation {
+public:
+    Flash(MobjectPtr target, const Color& color = YELLOW, float radius = 1.0f,
+          double duration = 0.8);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+
+private:
+    std::shared_ptr<Circle> ring_;
+    Vec2 center_{0.0f, 0.0f};
+    float radius_{1.0f};
+};
+
+/// 圆圈强调（Manim CircleIndicate）：在目标外围画一圈包围环，扩散并淡出
+class MATHANIM_API CircleIndicate : public Animation {
+public:
+    CircleIndicate(MobjectPtr target, const Color& color = YELLOW, double duration = 1.0,
+                   float grow = 0.25f);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+
+private:
+    std::shared_ptr<Circle> ring_;
+    Vec2 center_{0.0f, 0.0f};
+    float base_radius_{1.0f};
+    float grow_{0.25f};
 };
 
 }  // namespace mathanim

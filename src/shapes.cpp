@@ -265,6 +265,100 @@ std::unique_ptr<Mobject> RegularPolygon::clone() const {
 }
 
 // ---------------------------------------------------------------------------
+// DashedLine / Star / Triangle / SurroundingRectangle
+// ---------------------------------------------------------------------------
+DashedLine::DashedLine(const Vec2& start, const Vec2& end, float dash, float gap,
+                       const Color& color, float width)
+    : start_(start), end_(end), dash_(std::max(1e-3f, dash)), gap_(std::max(0.0f, gap)) {
+    set_fill(false).set_stroke(color, width);
+
+    const Vec2 d = end_ - start_;
+    const float L = d.length();
+    if (L < 1e-6f) return;
+    const Vec2 dir = d * (1.0f / L);
+    const float step = dash_ + gap_;
+    for (float pos = 0.0f; pos < L - 1e-5f; pos += step) {
+        const float a = pos;
+        const float b = std::min(L, pos + dash_);
+        extra_paths_.push_back({start_ + dir * a, start_ + dir * b});
+    }
+}
+
+std::unique_ptr<Mobject> DashedLine::clone() const {
+    auto c = std::make_unique<DashedLine>(start_, end_, dash_, gap_, stroke_color(),
+                                          stroke_width());
+    c->copy_state_from(*this);
+    return c;
+}
+
+Star::Star(int points, float outer_radius, float inner_radius, float start_angle)
+    : spikes_(std::max(3, points)), outer_radius_(outer_radius),
+      inner_radius_(inner_radius > 0.0f ? inner_radius : outer_radius * 0.45f),
+      start_angle_(start_angle) {
+    rebuild();
+}
+
+void Star::rebuild() {
+    points_.clear();
+    const int n = spikes_ * 2;
+    points_.reserve(static_cast<std::size_t>(n));
+    const float step = static_cast<float>(PI) * 2.0f / static_cast<float>(n);
+    for (int i = 0; i < n; ++i) {
+        const float r = (i % 2 == 0) ? outer_radius_ : inner_radius_;
+        const float a = start_angle_ + step * static_cast<float>(i);
+        points_.emplace_back(r * std::cos(a), r * std::sin(a));
+    }
+}
+
+std::unique_ptr<Mobject> Star::clone() const {
+    auto s = std::make_unique<Star>(spikes_, outer_radius_, inner_radius_, start_angle_);
+    s->copy_state_from(*this);
+    return s;
+}
+
+Triangle::Triangle(float side)
+    : RegularPolygon(3, side / 1.7320508f, 1.5707963f), side_(side) {}
+
+std::unique_ptr<Mobject> Triangle::clone() const {
+    auto t = std::make_unique<Triangle>(side_);
+    t->copy_state_from(*this);
+    return t;
+}
+
+SurroundingRectangle::SurroundingRectangle(MobjectPtr target, float buff, const Color& color,
+                                           float width)
+    : buff_(buff) {
+    set_fill(false).set_stroke(color, width);
+
+    Vec2 lo{-buff, -buff};
+    Vec2 hi{buff, buff};
+    if (target) {
+        Vec2 tlo{}, thi{};
+        if (target->world_bounds(tlo, thi)) {
+            lo = Vec2{tlo.x - buff, tlo.y - buff};
+            hi = Vec2{thi.x + buff, thi.y + buff};
+        } else {
+            const Vec2 p = target->position();
+            lo = Vec2{p.x - buff, p.y - buff};
+            hi = Vec2{p.x + buff, p.y + buff};
+        }
+    }
+    lo_ = lo;
+    hi_ = hi;
+    points_ = {{lo.x, lo.y}, {hi.x, lo.y}, {hi.x, hi.y}, {lo.x, hi.y}, {lo.x, lo.y}};
+}
+
+std::unique_ptr<Mobject> SurroundingRectangle::clone() const {
+    auto r = std::make_unique<SurroundingRectangle>(nullptr, buff_, stroke_color(),
+                                                    stroke_width());
+    r->lo_ = lo_;
+    r->hi_ = hi_;
+    r->points_ = points_;
+    r->copy_state_from(*this);
+    return r;
+}
+
+// ---------------------------------------------------------------------------
 // 便捷工厂
 // ---------------------------------------------------------------------------
 
@@ -291,6 +385,21 @@ MobjectHandle make_regular_polygon(int n, float radius) {
 MobjectHandle make_brace(const Vec2& start, const Vec2& end, float height, bool up,
                          const Color& color, float width) {
     return MobjectHandle(std::make_shared<Brace>(start, end, height, up, color, width));
+}
+MobjectHandle make_dashed_line(const Vec2& start, const Vec2& end, float dash, float gap,
+                               const Color& color, float width) {
+    return MobjectHandle(std::make_shared<DashedLine>(start, end, dash, gap, color, width));
+}
+MobjectHandle make_star(int points, float outer_radius, float inner_radius) {
+    return MobjectHandle(std::make_shared<Star>(points, outer_radius, inner_radius));
+}
+MobjectHandle make_triangle(float side) {
+    return MobjectHandle(std::make_shared<Triangle>(side));
+}
+MobjectHandle make_surrounding_rectangle(MobjectPtr target, float buff, const Color& color,
+                                         float width) {
+    return MobjectHandle(
+        std::make_shared<SurroundingRectangle>(std::move(target), buff, color, width));
 }
 
 // MobjectHandle::set_radius 需要知道 Circle 的定义，放在这里实现

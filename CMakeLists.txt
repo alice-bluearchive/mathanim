@@ -40,6 +40,8 @@ set(MATHANIM_SOURCES
     src/space3d.cpp
     src/truetype.cpp
     src/text.cpp
+    src/value.cpp
+    src/table.cpp
     src/paths.hpp
 )
 
@@ -63,6 +65,9 @@ set(MATHANIM_PUBLIC_HEADERS
     include/mathanim/truetype.hpp
     include/mathanim/font_bootstrap.hpp
     include/mathanim/text.hpp
+    include/mathanim/value.hpp
+    include/mathanim/table.hpp
+    include/mathanim/config.hpp
 )
 
 # 版本号（阶段 4 副任务：语义化版本）
@@ -131,6 +136,9 @@ set(MATHANIM_FONT_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/KaTeX_Size2-Regular.ttf
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/KaTeX_AMS-Regular.ttf
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/KaTeX_SansSerif-Regular.ttf
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/KaTeX_Main-Bold.ttf
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/KaTeX_Caligraphic-Regular.ttf
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/KaTeX_Typewriter-Regular.ttf
 )
 
 set(MATHANIM_FONT_INSTALL_DIR ${CMAKE_INSTALL_DATADIR}/mathanim/fonts)
@@ -201,6 +209,12 @@ if(MATHANIM_BUILD_EXAMPLES)
 
     add_executable(manim_classics examples/manim_classics.cpp)
     target_link_libraries(manim_classics PRIVATE mathanim_static)
+
+    add_executable(extensions examples/extensions.cpp)
+    target_link_libraries(extensions PRIVATE mathanim_static)
+
+    add_executable(scene3d examples/scene3d.cpp)
+    target_link_libraries(scene3d PRIVATE mathanim_static)
 endif()
 
 if(MATHANIM_BUILD_TESTS)
@@ -221,6 +235,10 @@ if(MATHANIM_BUILD_TESTS)
     add_executable(test_objects tests/test_objects.cpp)
     target_link_libraries(test_objects PRIVATE mathanim_static)
     add_test(NAME mathanim_objects COMMAND test_objects)
+
+    add_executable(test_extensions tests/test_extensions.cpp)
+    target_link_libraries(test_extensions PRIVATE mathanim_static)
+    add_test(NAME mathanim_extensions COMMAND test_extensions)
 
     # 与 fontTools 交叉校验 TrueType 解析器（需要 tools/gen_ttf_reference.py 生成的
     # 参考 JSON，因此不是 ctest 的一部分，手动跑）

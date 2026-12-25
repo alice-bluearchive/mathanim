@@ -1,0 +1,216 @@
+# mathanim 待办清单（对照 Python Manim）
+
+> 基准：2026-12-25 晚。阶段 5 能力补齐与 P0-2 / P0-3 / P0-4 已完成；剩余 15 项见下。
+> 对照对象：Manim Community Edition（manimce）官方文档模块体系。
+> 已完成的能力见文末「已实现，勿重复做」。每项给出**改动位置 / 做法 / 验收标准**，可直接照着推进。
+
+## 总览
+
+| 编号 | 事项 | 优先级 | 主要模块 | 难度 |
+| --- | --- | --- | --- | --- |
+| P0-1 | SDL2 实时预览窗口 / InteractiveScene | P0 | scene / config / CMake | 中 |
+| ~~P0-2~~ | ✅ 场景级 3D 相机（ThreeDScene / set_camera_orientation） | P0 | space3d / scene | 中 |
+| ~~P0-3~~ | ✅ 通用 3D 深度排序、深度雾化、线宽随深度 | P0 | space3d / renderer | 中高 |
+| ~~P0-4~~ | ✅ 3D 标签随 Orbit 自动重投影 / 跟随对象 | P0 | space3d | 低 |
+| P1-1 | 真正的 `Write` / `ShowPartial` / `ShowPassingFlash` | P1 | animation / text / canvas | 中 |
+| P1-2 | 三次 Bézier 曲线表示（VMobject 化） | P1 | mobject / canvas | 高 |
+| P1-3 | SVG 导入与位图 `ImageMobject`（PNG 解码） | P1 | png / truetype / shapes | 高 |
+| P1-4 | MultiCamera / SplitScreen 分屏 | P1 | scene / camera / canvas | 中 |
+| P1-5 | 音频 / 配音 / 声效合成 | P1 | audio(新) / scene / ffmpeg | 中 |
+| P1-6 | 场景子类糖：MovingCameraScene / ZoomedScene | P1 | scene | 低 |
+| P1-7 | 数值与状态动画补齐：CountInFrom / UpdateFromAlphaFunc / Restore / AlwaysRedraw / FocusOn | P1 | animation / value | 低 |
+| P2-1 | 多行公式自动编号（align / gather） | P2 | text | 中 |
+| P2-2 | 更完整 LaTeX 与复杂文字 shaping（RTL / 连字 / MATH 断连表） | P2 | text / truetype | 高 |
+| P2-3 | StreamLines 流线（基于 VectorField 积分） | P2 | axes | 中 |
+| P3-1 | macOS 平台验证与打包（dmg / Homebrew） | P3 | CMake / paths.hpp | 中 |
+| P3-2 | 可选 OpenGL / Skia 渲染后端 | P3 | canvas / renderer / CMake | 高 |
+| P3-3 | Python / Jupyter 生态（绑定或 CLI + magic） | P3 | 新目录 / 打包 | 中高 |
+| P3-4 | 导出扩展：GIF / WebM、透明通道、帧序列断点续渲 | P3 | png / scene | 中 |
+
+---
+
+## P0：最影响可用性
+
+### [ ] P0-1　SDL2 实时预览窗口 / InteractiveScene
+- **目标**：`scene.render_preview()` 或 `-p` 打开窗口实时播放，支持空格暂停/继续、左右键逐帧、拖动进度条、Esc 退出；`InteractiveScene` 支持鼠标/键盘回调。
+- **改动位置**：`include/mathanim/config.hpp`（已有 `-p` 解析）、`include/mathanim/scene.hpp` / `src/scene.cpp`、`CMakeLists.txt`（新增 `MATHANIM_ENABLE_SDL2` 选项，**默认 OFF** 以保持零第三方依赖）。
+- **做法**：
+  1. 找到 SDL2 用 `find_package(SDL2 QUIET)` 或 FetchContent；只在开启选项时编 `src/preview.cpp`。
+  2. 复用 `Scene::restore() + timeline_.apply(t) + apply_updaters(t) + apply_camera() + renderer_.render()`，把 `canvas_.pixels()`（RGBA8）经 `SDL_UpdateTexture` 送进窗口；不要另起一套渲染逻辑。
+  3. 时间基准用 `SDL_GetTicks()` 与 fps 对齐，暂停时保留当前 `t`。
+  4. 无 SDL2 时 `-p` 给出清晰提示并优雅退回离屏渲染，不中断构建。
+- **验收**：`-p` 可弹出窗口并连续播放；按空格暂停后画面静止；Esc 退出返回 0；默认配置 `cmake -S . -B build` 不要求 SDL2，仍可零依赖构建。
+
+### [x] P0-2　场景级 3D 相机（ThreeDScene / set_camera_orientation）
+> ✅ 已完成：`Scene` 持有 `std::shared_ptr<View3D>`（`scene.hpp` / `scene.cpp`），`set_camera_orientation(yaw, pitch)`
+> 与 `set_camera_orientation(View3D)` 立即作用于已有 3D 对象、后续 `add` 自动采用；未显式设置时采纳第一个
+> 3D 对象的视角（旧示例行为不变）。`Orbit` 通过 `bind_scene_view` 绑定并同步写回，`play/play_parallel/play_lagged`
+> 在 `recapture_start` 前调用 `bind_animation_view`；`restore()` 还原 3D 视角快照保证确定性；
+> `ThreeDScene` + `move_camera(yaw, pitch, dur)`（空 targets 的 Orbit）已实现。
+- **目标**：像 Manim 的 `ThreeDScene` 一样，相机是场景状态而非挂在单个 3D 对象上；`set_camera_orientation(phi, theta, gamma)` 与 `move_camera` 能一次驱动场景内所有 3D 对象。
+- **改动位置**：`include/mathanim/space3d.hpp` / `src/space3d.cpp`、`include/mathanim/scene.hpp` / `src/scene.cpp`。
+- **做法**：
+  1. `Scene` 持有 `std::shared_ptr<View3D> view3d_`（与现有 `camera_` 并列）；`set_camera_orientation` 更新它。
+  2. `Scene::add()` / `register_animation()` 遇到 `Object3D` 时自动 `set_view(view3d_)`；`Orbit` 改为同时更新 `view3d_` 与全部 3D 对象（或让 `Object3D::view()` 支持共享指针引用）。
+  3. 提供 `ThreeDScene : Scene` 子类糖，构造时设好默认视角与光照。
+- **验收**：`set_camera_orientation(75°, -45°)` 后新加入的 `Surface3D` / `Polyhedron3D` 自动按该视角渲染；`Orbit` 与 `set_camera_orientation` 可连续衔接不跳变；旧示例 `space3d.cpp` / `surface3d.cpp` 行为不变。
+
+### [x] P0-3　通用 3D 深度排序、深度雾化、线宽随深度
+> ✅ 已完成：`Primitive3D` + `Object3D::collect_primitives_3d()`（`space3d.hpp`）；`Renderer::render` 把连续的
+> 3D 对象合成一个批次，按 `depth` 降序稳定排序后统一 `fill_contours` / `stroke_path`，遇到 2D 对象先 flush
+> 保持前后层次。`Surface3D` / `Polyhedron3D` 存 `face_depths_` 每面一图元；`SpaceCurve` 逐段拆图元
+> （`sample_depths_`）；`Arrow3D` 主线 + 四翼；`Axes3D` 每线；`Label3D` 每字形组。`Scene::set_fog(near, far, strength)`
+> / `clear_fog()` 转发到 `Renderer`：颜色向背景插值 + 透明度乘 `1-k` + 线宽乘 `lerp(1,0.45,t)`。
+- **目标**：不再只有 `Surface3D` 逐面排序；`Polyhedron3D`、`SpaceCurve`、`Arrow3D`、`Surface3D` 与 3D 标签可以混排，近处遮挡远处；远处线性/指数雾化变淡，线宽随深度缩放。
+- **改动位置**：`include/mathanim/space3d.hpp` / `src/space3d.cpp`、`include/mathanim/renderer.hpp` / `src/renderer.cpp`（或新增 `src/depth3d.cpp`）。
+- **做法**：
+  1. 定义 `RenderPrimitive3D { depth, ContourGroup, color, opacity, stroke_width, is_fill }`；各类 `Object3D` 提供 `collect_primitives(view)`。
+  2. 渲染前收集全部图元，按 `depth` 从远到近排序后统一送 `Canvas::fill_contours` / `stroke_path`；同类内部保持现有顺序。
+  3. 雾化：`t = clamp((depth - fog_near)/(fog_far - fog_near), 0, 1)`，颜色向背景色插值、不透明度乘 `1 - fog_strength*t`；线宽乘 `lerp(1.0, 0.45, t)`。
+  4. 保留 `SurfaceFillMode` 的 4 种填充与背面剔除；新增 `Scene::set_fog(near, far, strength)`。
+- **验收**：立方体与穿过它的 `SpaceCurve` 正确互相遮挡；开启雾化后远处面明显变淡；`tests/test_extensions.cpp` 中 `depth_order()` 等既有断言不变；单帧渲染仍确定性。
+
+### [x] P0-4　3D 标签随 Orbit 自动重投影 / 跟随对象
+> ✅ 已完成：新增 `Label3D : Text, Object3D`（`space3d.hpp` / `space3d.cpp`）：`anchor_`、`offset_`、`view_`，
+> `set_anchor / set_offset / set_view`，`reposition() = move_to(view.project(anchor)+offset)`；
+> `collect_primitives_3d` 按锚点深度参与排序；`make_label3d` 返回 `std::shared_ptr<Label3D>`。
+> 加入场景后跟随场景级 3D 相机：`Orbit` / `move_camera` / `set_camera_orientation` 期间自动重投影。
+- **目标**：`make_label3d("A", pos, view)` 能绑定某个 3D 点或 `Object3D`，`Orbit` 期间标签自动跟到新的投影位置，不需要手工重算。
+- **改动位置**：`include/mathanim/space3d.hpp` / `src/space3d.cpp`。
+- **做法**：给 `Label3D` 增加 `anchor: Vec3` 与 `follow: MobjectPtr`；在 `Object3D::set_view()` 或 `Scene::apply_updaters()` 里调用 `view.project(world_anchor)`，再 `move_to()` 到像素→世界坐标对应位置（或直接用 `Canvas` 视口换算）。
+- **验收**：`Orbit` 到任意角度，标签始终贴合立方体顶点；`tests/test_extensions.cpp` 新增一条角度变化前后标签中心与投影点距离 < 0.05 的断言。
+
+---
+
+## P1：Manim 常用能力补齐
+
+### [ ] P1-1　真正的 `Write` / `ShowPartial` / `ShowPassingFlash`
+- **目标**：当前 `using Write = Create` 只是整体轮廓描边，没有「逐字符 / 按笔画写出」；`ShowPartial(target, t1, t2)` 可按路径比例显示一段。
+- **改动位置**：`include/mathanim/animation.hpp` / `src/animation.cpp`、`include/mathanim/canvas.hpp` / `src/canvas.cpp`。
+- **做法**：
+  1. `Canvas::draw_object` 支持 `draw_range: pair<float,float>`（按轮廓累计弧长裁剪折线段），`Create`/`ShowPartial` 传入 `[0, alpha]` 或 `[t1, t2]`。
+  2. `Write` 对 `Text`/`MathText` 按 `glyph_slots_` 逐字形依次做 `Create`，组间错开；对普通 `PathMobject` 退化为 `Create`。
+  3. `ShowPassingFlash` = 沿路径滑动的 `[alpha - w, alpha]` 窗口 + 淡入淡出。
+- **验收**：`Write(MathText("E = mc^2"))` 在 t=0.3 时只有前几个字符可见，t=1 全部可见；`ShowPartial(circle, 0.25, 0.5)` 只画出四分之一圆弧；`t=0` 与 `t=1` 正好是空/满。
+
+### [ ] P1-2　三次 Bézier 曲线表示（VMobject 化）
+- **目标**：当前 `PathMobject` 用折线多点表示路径；改用三次 Bézier 控制点可精确表示圆、椭圆、弧与字形轮廓，减少点数、提升缩放质量与形变精度。
+- **改动位置**：`include/mathanim/mobject.hpp` / `src/mobject.cpp`、`include/mathanim/canvas.hpp` / `src/canvas.cpp`、`src/shapes.cpp`、`src/truetype.cpp`（现为二次 Bézier，可转成三次）。
+- **做法**：
+  1. 定义 `BezierPath { p0, c1, c2, p3 }` 列表；`PathMobject` 增加 `set_beziers()` / `beziers()`，保留 `points()` 兼容层（自适应细分采样）。
+  2. `Canvas::stroke_path` 先细分再描边；`blend()` 按控制点逐点插值（要求两组点数一致，否则先重采样）。
+  3. 圆/弧/Brace 等直接生成 Bézier；二次 Bézier 用 `c1 = p0 + 2/3(c-p0), c2 = p1 + 2/3(c-p1)` 升阶。
+- **验收**：半径 5 的圆放大后边缘无折线感；`tests/test_math.cpp` / `test_objects.cpp` 现有 220+437 条断言全过；字形轮廓点数不变或更少。
+
+### [ ] P1-3　SVG 导入与位图 `ImageMobject`（PNG 解码）
+- **目标**：`SVGMobject("logo.svg")` 解析 `<path>/<circle>/<rect>/<polygon>/<g>` 的 `d` 属性（M/L/H/V/C/S/Q/T/A/Z）为轮廓；`ImageMobject("photo.png")` 解码 PNG 贴到画布。
+- **改动位置**：`include/mathanim/png.hpp` / `src/png.cpp`（新增 `decode_png`）、新增 `include/mathanim/image.hpp` + `src/image.cpp`、`include/mathanim/canvas.hpp`（新增 `draw_image`）。
+- **做法**：
+  1. 复用 `src/png.cpp` 已有的 zlib 解压实现写 inflate（需补动态 Huffman 解码 + 5 种 PNG filter 反滤波，支持 RGB/RGBA/灰度/调色板）。
+  2. SVG 用极简 XML 词法扫描 + 路径命令解析器；`A` 弧命令转 Bézier；`transform` 用现有 `apply_matrix` 思路处理。
+  3. `ImageMobject` 作为 `Mobject` 子类，记录像素与四边形顶点，`Canvas::draw_object` 双线性采样合成。
+- **验收**：一张标准 RGBA PNG 解码后重新 `encode_png_rgb` 与原图像素一致（允许 filter 差异但 RGBA 相同）；Manim 官方示例 SVG 能导入并 `Create`；零第三方依赖不变。
+
+### [ ] P1-4　MultiCamera / SplitScreen 分屏
+- **目标**：同一画面内多个独立视口，各自 `Camera` 中心/缩放/背景不同，用于「左图右公式」「局部放大」。
+- **改动位置**：`include/mathanim/camera.hpp` / `src/camera.cpp`、`include/mathanim/canvas.hpp` / `src/canvas.cpp`、`include/mathanim/scene.hpp` / `src/scene.cpp`。
+- **做法**：`Canvas` 增加 `set_scissor(x0,y0,x1,y1)` 与 `set_viewport` 组合；`Scene` 提供 `add_viewport(rect, camera, objects, background)`；每帧依次清空/设置视口/渲染对应对象子集，最后恢复全屏视口。
+- **验收**：两个视口并排时内容与背景互不串扰；各自 `CameraTo` 独立生效；`render_frame` 与 `render` 结果一致。
+
+### [ ] P1-5　音频 / 配音 / 声效合成
+- **目标**：`Scene::add_sound(path, start, volume)` 与 `add_sine_wave(freq, start, duration)`，MP4 导出时用 ffmpeg 混音；可选 SDL2 实时播放。
+- **改动位置**：新增 `include/mathanim/audio.hpp` + `src/audio.cpp`、`src/scene.cpp`（MP4 分支）、`CMakeLists.txt`。
+- **做法**：
+  1. 自研 WAV 读写（PCM16 单/双声道）与正弦/方波/包络合成；外部音频可交给 ffmpeg 解码，不引入第三方库。
+  2. `Scene` 维护音轨列表，MP4 导出时先出无声视频，再用 `MATHANIM_FFMPEG -i video -i audio -c:v copy -c:a aac -shortest` 合成。
+  3. APNG/PNG 分支静默忽略音轨并给出提示。
+- **验收**：`add_sine_wave(440, 0, 1)` 导出的 MP4 含 AAC 音轨且时长匹配；`ffprobe` 可查到音频流；无音轨时导出行为与现在完全一致。
+
+### [ ] P1-6　场景子类糖：MovingCameraScene / ZoomedScene
+- **目标**：`MovingCameraScene` 相机跟随某对象；`ZoomedScene` 在主画面角落显示放大取景框（与 P1-4 分屏复用）。
+- **改动位置**：`include/mathanim/scene.hpp` / `src/scene.cpp`。
+- **做法**：各加一个 `Scene` 派生类，构造/提供 `get_moving_camera()`、`get_zoomed_camera()`、`activate_zooming()`，在 `apply_camera()` 之后调整 `canvas_` 视口与取景框。
+- **验收**：`MovingCameraScene` 中 `CameraTo` 能独立于对象坐标平移；`ZoomedScene` 放大框内线条按倍率放大且不溢出屏幕。
+
+### [ ] P1-7　数值与状态动画补齐
+- **目标**：`CountInFrom(tracker, start, duration)`、`UpdateFromAlphaFunc(target, fn)`、`Restore(target)`、`AlwaysRedraw(target)`、`FocusOn(target)`。
+- **改动位置**：`include/mathanim/animation.hpp` / `src/animation.cpp`、`include/mathanim/mobject.hpp`。
+- **做法**：
+  1. `CountInFrom` 是 `ChangeNumericValue` 的特例：从 `start` 插值到 tracker 当前值。
+  2. `UpdateFromAlphaFunc` 包装 `add_updater`，把 `alpha` 从 0→1 传给 `fn(m, alpha)`，结束时移除 updater；`AlwaysRedraw` 是永不移除的版本；`Restore` 记录 `start_snapshot_` 并在 alpha=1 时 `copy_state_from`。
+  3. `FocusOn` 用 `CameraTo` 把相机缩放到目标包围盒 + buff，作为 `Animation` 子类以便放进 `Succession`。
+- **验收**：`tests/test_extensions.cpp` 新增 5 组断言，检查中途 alpha、结束状态与 updater 清理；乱序渲染确定性不破坏。
+
+---
+
+## P2：排版、公式与数学对象增强
+
+### [ ] P2-1　多行公式自动编号（align / gather）
+- **目标**：`\begin{aligned}` 等环境右侧自动出现 `(1)` `(2)` 编号，支持 `\tag{}` 自定义与 `\nonumber`。
+- **改动位置**：`src/text.cpp`（`parse_env` 与 `Box` 布局）。
+- **做法**：为每个环境行计算右边界 `max_width`，按行号生成 `(n)` 的 `Text` 字形组，右对齐到公共列；整行盒宽 = 内容宽 + 编号宽 + 间距；`group_keys()` 保持编号键稳定以支持 `TransformMatchingTex`。
+- **验收**：`aligned` 两行公式编号 `(1)(2)` 垂直对齐到同一 x；`\tag{*}` 覆盖为 `(*)`；`\nonumber` 不产生编号。
+
+### [ ] P2-2　更完整 LaTeX 与复杂文字 shaping
+- **目标**：补齐 `\overbrace/\underbrace`、`\substack`、`\xrightarrow`、大括号定界符拉伸；中文/阿拉伯文等 RTL 与连字 shaping；OpenType MATH 断连表。
+- **改动位置**：`src/text.cpp`、`src/truetype.cpp`、`include/mathanim/truetype.hpp`（新增 GSUB/GPOS/MATH 表解析）。
+- **做法**：分两步——先在 TeX 盒模型层补齐常见宏；再给 TrueType 解析器加 GSUB 连字/字形替换与 GPOS 字距调整，RTL 按 Unicode 双向算法做基础重排。
+- **验收**：`tools/gen_ttf_reference.py` + `tests/ttf_crosscheck.cpp` 673 项交叉校验仍 0 不符；新增宏与 CJK 混排有截图回归。
+
+### [ ] P2-3　StreamLines 流线
+- **目标**：`StreamLines(axes, func, ...)` 从种子点沿向量场 RK4 积分生成轨迹曲线。
+- **改动位置**：`include/mathanim/axes.hpp` / `src/axes.cpp`（复用 `VectorField` 与 `Graph::from_parametric`）。
+- **做法**：在 `x_min..x_max × y_min..y_max` 上均匀撒种子，双向 RK4 积分固定步数，按弧长重采样成 `PathMobject`；支持 `max_steps`、`step_size`、`color_by_magnitude`。
+- **验收**：旋转场 `(-y, x)` 生成同心圆弧，误差 < 0.05；零向量点不产生 NaN；可用 `Create` 动画。
+
+---
+
+## P3：平台、后端与生态
+
+### [ ] P3-1　macOS 平台验证与打包
+- **目标**：`src/paths.hpp` 补 macOS 应用包字体查找；CPack 增加 `productbuild`（dmg / pkg）与 Homebrew formula。
+- **改动位置**：`src/paths.hpp`、`src/text.cpp`（`find_font` 搜索目录）、`CMakeLists.txt`、CI 工作流。
+- **做法**：用 `#if defined(__APPLE__)` 走 `_NSGetExecutablePath` 与 `~/Library/Application Support/mathanim/fonts`；CI 加 `macos-latest` 跑 `cmake --build && ctest`。
+- **验收**：macOS 上 5 套测试全过、示例能找到 KaTeX 字体；打出的 dmg 安装后下游 `find_package(mathanim)` 可用。
+
+### [ ] P3-2　可选 OpenGL / Skia 渲染后端
+- **目标**：把 `Canvas` 抽象成接口，允许切换 GPU / Skia 后端以提速高分辨率导出，默认仍为软件光栅化（零依赖）。
+- **改动位置**：`include/mathanim/canvas.hpp`、`src/renderer.cpp`、`CMakeLists.txt`（`MATHANIM_RENDER_BACKEND=software|skia|gl`）。
+- **做法**：抽 `ICanvas` 虚接口（clear / fill_contours / stroke_path / draw_image / pixels），`SoftwareCanvas` 为现有实现；`Renderer` 持 `unique_ptr<ICanvas>`；新增后端在独立 TU 中编译。
+- **验收**：三种后端对同一场景输出的 PNG 视觉一致（允许 ±1 灰度抗锯齿差异）；`tests/` 与示例无需改动。
+
+### [ ] P3-3　Python / Jupyter 生态
+- **目标**：让 Python 用户能调用 C++ 库：`import mathanim` 或 Jupyter `%%manim` magic。
+- **改动位置**：新增 `python/`（pybind11 或 C ABI + ctypes）、`pyproject.toml`。
+- **做法**：优先做轻量 C ABI 导出（`ma_scene_*` / `ma_render_*`）+ ctypes 封装，避免 pybind11 依赖；再提供 IPython magic 解析 `-ql/-qm/-s/-o` 并调用同一套 `parse_cli`。
+- **验收**：`pip install .` 后 `from mathanim import Scene; ...` 能导出 MP4；Jupyter cell 内 `%%manim -s` 显示 PNG。
+
+### [ ] P3-4　导出扩展：GIF / WebM、透明通道、帧序列断点续渲
+- **目标**：除 PNG/APNG/MP4 外支持 GIF、WebM；`set_background(Color(0,0,0,0))` 导出透明 PNG/APNG；`render_frames(dir)` 跳过已存在帧以便中断后续跑。
+- **改动位置**：`src/png.cpp`（GIF LZW 编码器）、`src/scene.cpp`（ffmpeg 参数与帧循环）、`include/mathanim/canvas.hpp`（RGBA 合成保留 alpha）。
+- **做法**：GIF 用 256 色量化 + LZW 自研；WebM 交给 ffmpeg `libvpx-vp9`；帧循环检查目标文件是否存在且大小 > 0；透明通道需在 `Canvas::composite` 里区分 premultiplied alpha。
+- **验收**：透明背景 APNG 在浏览器显示半透明；中断 `render_frames` 后重跑跳过已有帧；GIF/WebM 可正常播放。
+
+---
+
+## 已实现，勿重复做（阶段 5 之后）
+
+- **对象与几何**：`Mobject` / `PathMobject` / `Group`、`Circle`/`Square`/`Rectangle`/`Line`/`Arrow`/`Dot`/`Arc`/`Polygon`/`RegularPolygon`/`Triangle`/`Star`/`DashedLine`/`Brace`/`SurroundingRectangle`；`apply_matrix` / `map_points` / `world_bounds` / `add_updater`。
+- **文字与 LaTeX**：`Text` / `MathText` + TeX 盒模型（上下标、分数、根号、`\left\right`、矩阵、cases、aligned、`\binom`、重音、limits）；`\mathbb`（AMS 双线）/`\mathcal`/`\mathbf`/`\mathtt`；CJK 回退字体；`group_keys()` + `TransformMatchingTex`。
+- **坐标绘图**：`NumberLine` / `Axes` / `Graph` / `ImplicitCurve` / `VectorField` / `PolarPlane` / `ComplexPlane` / `BarChart`。
+- **动画**：`Create`/`FadeIn`/`FadeOut`/`Indicate`/`Wiggle`/`GrowFromCenter`/`MoveAlongPath`/`Transform`/`ReplacementTransform`/`TransformMatchingTex`/`Shift`/`Rotate`/`ScaleTo`/`Uncreate`(`Unwrite`)/`ShowIncreasingSubsets`/`ApplyFunction`/`ApplyMethod`/`Flash`/`CircleIndicate`/`ChangeNumericValue`；组合 `Succession`/`AnimationGroup`/`LaggedStart`/`SpeedModifier`/`ThereAndBack`/`LaggedStartMap`；9 种缓动。
+- **数值、表格与代码**：`ValueTracker` / `DecimalNumber` / `Integer`；`Table` / `MathTable` / `Code`（Typewriter 等宽）。
+- **场景与相机**：`Scene`（声明式时间轴、确定性渲染）、`Camera` / `CameraTo`、`set_background`、`parse_cli`（`-ql/-qm/-qh/-qk/-p/-s/-o`）。
+- **3D**：`Vec3` / `Mat4` / `View3D` / `Axes3D` / `SpaceCurve` / `Surface3D`（画家算法 + 背面剔除 + Lambert 光照 + 4 种填充模式）/ `Polyhedron3D`（正多面体 + 球面）/ `Arrow3D` / `Label3D`（自动跟随）/ `Orbit`；场景级 3D 相机 `Scene::set_camera_orientation` / `ThreeDScene::move_camera`；`Primitive3D` 全局深度排序；`Scene::set_fog` 深度雾化。
+- **工程**：PNG/DEFLATE/APNG/MP4、静态库 + 动态库 + `find_package`、Windows DLL 自动部署、CPack WIX MSI / TGZ / DEB、Windows/Linux 路径适配、5 套测试 + fontTools 交叉校验。
+
+---
+
+## 建议执行顺序
+
+1. **P0-1** SDL2 实时预览：3D 渲染路径已经稳定（3D 批次 + 场景级相机），现在接预览不用再返工。
+2. **P1-7 → P1-6 → P1-1**：都是小步快跑，每项半天内可完成并有测试。
+3. **P1-4 → P1-5 → P1-3**：分屏、音频、图像导入，彼此独立，可任意顺序。
+4. **P1-2 / P2-2 / P3-2**：属于底层数据结构替换，改动面大，务必先在分支上做并保留现有测试作为安全网。
+
+每完成一项，请勾选对应 `- [ ]` 并在 `tests/` 补上验收断言；`ctest --test-dir build --output-on-failure` 全绿后再进入下一项。

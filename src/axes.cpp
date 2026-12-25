@@ -354,4 +354,199 @@ std::unique_ptr<Mobject> ImplicitCurve::clone() const {
     return c;
 }
 
+// ---------------------------------------------------------------------------
+// VectorField
+// ---------------------------------------------------------------------------
+VectorField::VectorField(const Axes& axes, std::function<Vec2(double, double)> field,
+                         double x_step, double y_step, double scale, const Color& color,
+                         float width, float head_length)
+    : axes_(axes), field_(std::move(field)), x_step_(x_step > 1e-6 ? x_step : 0.6),
+      y_step_(y_step > 1e-6 ? y_step : 0.6), scale_(scale), color_(color), width_(width),
+      head_length_(head_length) {
+    regenerate();
+}
+
+void VectorField::regenerate() {
+    children_.clear();
+    if (!field_) return;
+    for_each_step(axes_.x_min(), axes_.x_max(), x_step_, [&](double x) {
+        for_each_step(axes_.y_min(), axes_.y_max(), y_step_, [&](double y) {
+            const Vec2 f = field_(x, y);
+            if (f.length() < 1e-6f) return;
+            const Vec2 p0 = axes_.point(x, y);
+            const Vec2 p1 = axes_.point(x + static_cast<double>(f.x) * scale_,
+                                        y + static_cast<double>(f.y) * scale_);
+            if ((p1 - p0).length() < 1e-4f) return;
+            auto arrow = std::make_shared<Arrow>(p0, p1, head_length_, head_length_ * 0.7f);
+            arrow->set_fill(false).set_stroke(color_, width_);
+            add_child(arrow);
+        });
+    });
+}
+
+std::unique_ptr<Mobject> VectorField::clone() const {
+    auto c = std::make_unique<VectorField>(axes_, field_, x_step_, y_step_, scale_, color_, width_,
+                                           head_length_);
+    c->copy_state_from(*this);
+    return c;
+}
+
+// ---------------------------------------------------------------------------
+// PolarPlane
+// ---------------------------------------------------------------------------
+PolarPlane::PolarPlane(float radius, int rings, int spokes, const Color& color, float width)
+    : radius_(radius > 1e-4f ? radius : 1.0f), rings_(std::max(1, rings)),
+      spokes_(std::max(1, spokes)), color_(color), width_(width) {
+    rebuild();
+}
+
+void PolarPlane::rebuild() {
+    children_.clear();
+    for (int k = 1; k <= rings_; ++k) {
+        const float r = radius_ * static_cast<float>(k) / static_cast<float>(rings_);
+        auto ring = std::make_shared<Circle>(r);
+        ring->set_fill(false).set_stroke(color_, width_);
+        add_child(ring);
+    }
+    for (int k = 0; k < spokes_; ++k) {
+        const float a = static_cast<float>(PI) * 2.0f * static_cast<float>(k) /
+                        static_cast<float>(spokes_);
+        const Vec2 end{radius_ * std::cos(a), radius_ * std::sin(a)};
+        auto ray = std::make_shared<Line>(Vec2{0.0f, 0.0f}, end);
+        ray->set_fill(false).set_stroke(color_, width_);
+        add_child(ray);
+    }
+}
+
+std::unique_ptr<Mobject> PolarPlane::clone() const {
+    auto c = std::make_unique<PolarPlane>(radius_, rings_, spokes_, color_, width_);
+    c->copy_state_from(*this);
+    return c;
+}
+
+// ---------------------------------------------------------------------------
+// ComplexPlane
+// ---------------------------------------------------------------------------
+ComplexPlane::ComplexPlane(float real_range, float imag_range, float width, float height,
+                           const Color& real_color, const Color& imag_color, float font_size)
+    : Axes(-real_range, real_range, -imag_range, imag_range, width, height),
+      real_range_(real_range), imag_range_(imag_range), width_(width), height_(height),
+      real_color_(real_color), imag_color_(imag_color), font_size_(font_size) {
+    auto r_axis = std::make_shared<Line>(to_screen(-real_range, 0.0),
+                                         to_screen(real_range, 0.0));
+    r_axis->set_fill(false).set_stroke(real_color_, 0.035f);
+    auto i_axis = std::make_shared<Line>(to_screen(0.0, -imag_range),
+                                         to_screen(0.0, imag_range));
+    i_axis->set_fill(false).set_stroke(imag_color_, 0.035f);
+    add_child(r_axis);
+    add_child(i_axis);
+
+    const auto fonts = FontSet::load_default();
+    if (!fonts || !fonts->main()) return;
+
+    auto add_real = [&](const std::string& s, double v) {
+        auto t = std::make_shared<Text>(s, font_size_, fonts);
+        t->set_color(real_color_);
+        t->move_to(to_screen(v, 0.0) + Vec2{0.0f, -0.28f});
+        add_child(t);
+    };
+    auto add_imag = [&](const std::string& s, double v) {
+        auto t = std::make_shared<Text>(s, font_size_, fonts);
+        t->set_color(imag_color_);
+        t->move_to(to_screen(0.0, v) + Vec2{0.36f, 0.0f});
+        add_child(t);
+    };
+
+    add_real(format_number(1.0), 1.0);
+    add_real(format_number(-1.0), -1.0);
+    if (real_range_ >= 2.0f) {
+        add_real(format_number(2.0), 2.0);
+        add_real(format_number(-2.0), -2.0);
+    }
+    add_imag("i", 1.0);
+    add_imag(std::string("\xE2\x88\x92") + "i", -1.0);
+    if (imag_range_ >= 2.0f) {
+        add_imag("2i", 2.0);
+        add_imag(std::string("\xE2\x88\x92") + "2i", -2.0);
+    }
+}
+
+std::unique_ptr<Mobject> ComplexPlane::clone() const {
+    auto c = std::make_unique<ComplexPlane>(real_range_, imag_range_, width_, height_,
+                                            real_color_, imag_color_, font_size_);
+    c->copy_state_from(*this);
+    return c;
+}
+
+// ---------------------------------------------------------------------------
+// BarChart
+// ---------------------------------------------------------------------------
+BarChart::BarChart(std::vector<float> values, float bar_width, float gap, const Color& color,
+                   float max_height)
+    : values_(std::move(values)), bar_width_(bar_width > 1e-4f ? bar_width : 0.7f),
+      gap_(gap < 0.0f ? 0.0f : gap), max_height_(max_height > 1e-4f ? max_height : 4.0f),
+      color_(color) {
+    rebuild();
+}
+
+float BarChart::bar_height(std::size_t i) const {
+    if (i >= values_.size()) return 0.0f;
+    float max_v = 0.0f;
+    for (float v : values_) max_v = std::max(max_v, v);
+    if (max_v <= 1e-6f) return 0.0f;
+    const float v = std::max(0.0f, values_[i]);
+    return v / max_v * max_height_;
+}
+
+void BarChart::rebuild() {
+    children_.clear();
+    const std::size_t n = values_.size();
+    if (n == 0) return;
+    const float total_w = static_cast<float>(n) * bar_width_ +
+                          static_cast<float>(n - 1) * gap_;
+    for (std::size_t i = 0; i < n; ++i) {
+        const float h = bar_height(i);
+        auto bar = std::make_shared<Rectangle>(bar_width_, std::max(h, 1e-3f));
+        bar->set_color(color_);
+        const float x = -total_w * 0.5f + bar_width_ * 0.5f +
+                        static_cast<float>(i) * (bar_width_ + gap_);
+        const float y = -max_height_ * 0.5f + std::max(h, 1e-3f) * 0.5f;
+        bar->move_to(Vec2{x, y});
+        add_child(bar);
+    }
+}
+
+MobjectHandle BarChart::bar_at(std::size_t i) const {
+    if (i >= children_.size()) return MobjectHandle();
+    return MobjectHandle(children_[i]);
+}
+
+std::unique_ptr<Mobject> BarChart::clone() const {
+    auto c = std::make_unique<BarChart>(values_, bar_width_, gap_, color_, max_height_);
+    c->copy_state_from(*this);
+    return c;
+}
+
+// ---------------------------------------------------------------------------
+// 工厂
+// ---------------------------------------------------------------------------
+MobjectHandle make_vector_field(const Axes& axes, std::function<Vec2(double, double)> field,
+                                double x_step, double y_step, double scale, const Color& color,
+                                float width) {
+    return MobjectHandle(std::make_shared<VectorField>(axes, std::move(field), x_step, y_step,
+                                                       scale, color, width));
+}
+MobjectHandle make_polar_plane(float radius, int rings, int spokes, const Color& color,
+                               float width) {
+    return MobjectHandle(std::make_shared<PolarPlane>(radius, rings, spokes, color, width));
+}
+MobjectHandle make_complex_plane(float real_range, float imag_range, float width, float height) {
+    return MobjectHandle(std::make_shared<ComplexPlane>(real_range, imag_range, width, height));
+}
+MobjectHandle make_bar_chart(std::vector<float> values, float bar_width, float gap,
+                             const Color& color, float max_height) {
+    return MobjectHandle(std::make_shared<BarChart>(std::move(values), bar_width, gap, color,
+                                                    max_height));
+}
+
 }  // namespace mathanim

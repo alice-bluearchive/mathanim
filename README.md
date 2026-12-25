@@ -13,16 +13,19 @@
 | 1 · 对象模型 | `Mobject` / `PathMobject`、弧长重采样、Circle/Square/Rectangle/Line/Arrow/Dot/Arc、矢量数学库、软件光栅化器 + 自带 PNG 编码器 | ✅ 完成 |
 | 2 · 动画引擎 | `Animation` 基类、`Timeline`、Create/FadeIn/FadeOut/Transform/TransformMatchingTex/Shift/Rotate/ScaleTo | ✅ 完成 |
 | 2 · 经典动画 | `Write` / `Indicate` / `Wiggle` / `GrowFromCenter` / `MoveAlongPath`、`Polygon` / `RegularPolygon` | ✅ 完成 |
-| 3 · 组合与缓动 | 串行 / 并行 / 错开启动（lagged）、8 种缓动函数 | ✅ 完成 |
+| 3 · 组合与缓动 | 串行 / 并行 / 错开启动（lagged）、组合动画对象、9 种缓动函数 | ✅ 完成 |
 | 4 · 数学对象 | `Axes` / `NumberPlane` / `Graph`（函数 · 参数曲线）/ `ImplicitCurve`（隐函数等值线）/ `NumberLine` / `Brace` | ✅ 完成 |
 | 4 · 文字排版 | 自研 TrueType 轮廓解析器（自适应 Bézier 细分）+ `Text` / `MathText`（LaTeX 子集）+ TeX 间距/斜体修正 + `\sqrt[n]` | ✅ 完成 |
 | 4 · LaTeX 扩展 | `\left\right` 自适应定界符、矩阵/`cases`/`aligned` 环境、`\binom`、重音、`\sum`/`\lim` 上下限、`\text` | ✅ 完成 |
 | 4 · 2D 相机 | `Camera` + `Shift` / `ScaleTo` / `CameraTo`（平移、缩放镜头），逐帧还原保证确定性 | ✅ 完成 |
 | 4 · 3D 图形 | `Vec3` 叉积/归一化、`Mat4` look_at/perspective、`View3D` 透视投影、`Axes3D`、`SpaceCurve`、`Surface3D`（深度排序面填充 / 背面剔除 / Lambert 光照）、`Orbit` | ✅ 完成 |
 | 4 · 风格选项 | `SurfaceFillMode`（实体/半透明/线框/实体+网格线）、`TextStyle` + `FontFamily`、`DisplayMode` + `Theme`、`Scene::set_background` | ✅ 完成 |
+| 4 · LaTeX 字体切换 | `\mathbb`（AMS 双线黑板体）、`\mathcal`（花体）、`\mathbf`（粗体）、`\mathtt`（等宽） | ✅ 完成 |
 | 5 · 导出与发布 | PNG 帧序列、APNG（库内建）、MP4（交给 ffmpeg）、install + `find_package`、README | ✅ 完成 |
+| 5 · 3D 场景化 | `ThreeDScene` + `Scene::set_camera_orientation`（场景级 3D 相机，yaw/pitch，兼容旧"各对象自带 view"写法）、`move_camera`；`Label3D` 锚点跟随 / 屏幕偏移 / 自动重投影；`Primitive3D` 通用 3D 图元全局深度排序（跨对象遮挡、曲线逐段拆图元）；`Scene::set_fog` 深度雾化（颜色向背景插值 + 透明度与线宽衰减） | ✅ 完成 |
+| 5 · 能力补齐 | 数值追踪 `ValueTracker`/`DecimalNumber`/`Integer` + 每帧 `updater` + `ChangeNumericValue`；组合动画 `Succession`/`AnimationGroup`/`LaggedStart`/`SpeedModifier`/`ThereAndBack` + `LaggedStartMap`；`ApplyFunction`/`ApplyMethod`/`Uncreate`/`ShowIncreasingSubsets`/`Flash`/`CircleIndicate`；`DashedLine`/`Star`/`Triangle`/`SurroundingRectangle`/`apply_matrix`；`VectorField`/`PolarPlane`/`ComplexPlane`/`BarChart`；`Polyhedron3D`（正多面体）/球面/`Arrow3D`/3D 标签；`Table`/`MathTable`/`Code`；`parse_cli`（`-ql/-qm/-qh/-qk/-p/-s/-o`） | ✅ 完成 |
 
-工程规模：约 9200 行 C++（含头文件与实现），**零第三方依赖**（PNG 编码、DEFLATE 压缩、
+工程规模：约 12200 行 C++（库代码，含头文件与实现），**零第三方依赖**（PNG 编码、DEFLATE 压缩、
 软件光栅化、TrueType 解析全部自研）。
 
 ---
@@ -64,10 +67,13 @@ mathanim/
 │   ├── scene.hpp               # Scene（用户直接操作的对象）
 │   ├── axes.hpp                # Axes / NumberPlane / Graph / ImplicitCurve / NumberLine
 │   ├── camera.hpp              # Camera / CameraTo（2D 相机）
-│   ├── space3d.hpp             # View3D / Axes3D / SpaceCurve / Surface3D / Orbit（3D）
+│   ├── space3d.hpp             # View3D / Axes3D / SpaceCurve / Surface3D / Polyhedron3D / Arrow3D / Label3D / Orbit / Primitive3D
 │   ├── truetype.hpp            # 自研 TrueType 轮廓解析器（阶段 4）
 │   ├── font_bootstrap.hpp      # 启动期注册字体目录（下游零配置找到字体）
 │   ├── text.hpp                # Text / MathText（阶段 4）、TextStyle / FontFamily
+│   ├── value.hpp               # ValueTracker / DecimalNumber / Integer / ChangeNumericValue
+│   ├── table.hpp               # Table / MathTable / Code（等宽字体代码块）
+│   ├── config.hpp              # RenderConfig / parse_cli（Manim 风格命令行档位）
 │   ├── style.hpp               # DisplayMode / Theme（显示方式，header-only）
 │   └── math/
 │       ├── vec.hpp             # Vec2T / Vec3T（header-only）
@@ -76,7 +82,7 @@ mathanim/
 ├── docs/                       # 预览图与演示视频（求根公式、LaTeX 语法速查表）
 ├── examples/                   # hello / circle_to_square / function_graph / math_text / quadratic_formula /
 │                               # latex_showcase / latex_syntax / matching_tex / number_line / curves_camera /
-│                               # space3d / surface3d / style_options / manim_classics
+│                               # space3d / surface3d / style_options / manim_classics / extensions / scene3d
 ├── tests/                      # 单元测试 + 下游 find_package 验证工程
 ├── third_party/fonts/          # KaTeX 数学字体（MIT 许可）
 ├── tools/                      # 参考数值生成脚本 + PNG 裁剪工具
@@ -380,7 +386,10 @@ f.move_to(Vec2{0.0f, 0.8f});
 | `KaTeX_Math-Italic` | 小写希腊、斜体字母数字 |
 | `KaTeX_Size1-Regular` | `∑` `∏` `∫` `√` 等大算符，1.2em 定界符 |
 | `KaTeX_Size2-Regular` | 1.8em 大定界符（`()` `[]` `{}` `⟨⟩` `⌊⌋` `⌈⌉`）、`\widehat` `\widetilde` 字形 |
-| `KaTeX_AMS-Regular` | AMS 符号 |
+| `KaTeX_AMS-Regular` | AMS 符号、`\mathbb` 双线字母 |
+| `KaTeX_Main-Bold` | `\mathbf` 粗体 |
+| `KaTeX_Caligraphic-Regular` | `\mathcal` 花体 |
+| `KaTeX_Typewriter-Regular` | `\mathtt` 与 `FontFamily::Typewriter`（Code 等宽字体） |
 
 查找顺序（`src/truetype.cpp` / `src/text.cpp`）：
 
@@ -431,6 +440,8 @@ auto title = make_math_text("一元二次方程求根公式的推导", 0.44f, fo
 | `examples/surface3d.cpp` | **3D 曲面**：环面（背面剔除）+ 波纹面（双面光照），深度排序填充 + `Orbit` 转半圈 |
 | `examples/style_options.cpp` | **风格选项**：命令行选择填充方式 / 文字样式 / 显示方式，产物名带三个选项 |
 | `examples/manim_classics.cpp` | **Manim 经典动画**：MoveAlongPath 沿曲线 / Write+Indicate 公式 / 六边形 Grow→Wiggle→Indicate |
+| `examples/extensions.cpp` | **阶段 5 能力补齐**：数值追踪 + 字体切换 + Star/虚线/包围框 + BarChart + 3D 多面体/球面/箭头 + Orbit + Table/MathTable/Code（`--time T` 可抓单帧） |
+| `examples/scene3d.cpp` | **3D 场景化**：`ThreeDScene` 场景级相机 + `move_camera` / `Label3D` 自动跟随 / 空间曲线穿过立方体的跨对象深度排序 / `set_fog` 深度雾化（`--time T` 可抓单帧） |
 
 ### 求根公式的推导
 
@@ -764,6 +775,188 @@ scene.play(ScaleTo(scene.camera(), 2.0f), 1.0);                        // 2 倍�
   不要并行 `play_parallel(Shift(camera), ScaleTo(camera))`：同一对象同一时刻只由最后一个
   开始的动画驱动，两者会互相覆盖；用 `CameraTo` 一次写全。
 
+## 阶段 5：能力补齐（Manim 对齐）
+
+按"对照 Python Manim 的功能实现清单"逐项补齐，本节记录新增 API 与用法要点。
+
+### 每帧 updater 与数值对象
+
+```cpp
+auto tracker = std::make_shared<ValueTracker>(0.0);
+auto number  = std::make_shared<DecimalNumber>(0.0, 2);   // 2 位小数
+number->watch(tracker);                                   // 绑定 tracker：自动加 updater
+scene.add(tracker, number);
+scene.play(ChangeNumericValue(tracker, 6.2832, 1.8));     // 数值动画（别名 ChangeDecimalToValue）
+```
+
+* `Mobject::add_updater(fn, index)` / `remove_updater(i)` / `clear_updaters()` / `update_at(t)`；
+  `fn(Mobject&, double t)` 的 `t` 是**场景绝对时间**，每帧顺序：恢复快照 → 时间轴推进 → updater → 绘制。
+  因为 updater 读的是绝对时间而不是增量 `dt`，乱序渲染 / 单帧截图仍然确定。
+* updater 是对象行为，不参与 `copy_state_from`，快照还原不会冲掉更新器。
+* `ValueTracker`：只携带 double 的不可见对象，可被 `interpolate` / `blend` 插值；
+  `DecimalNumber`（`Text` 派生）与 `Integer`（小数位 0）内容变化时重建字形；
+  `ChangeNumericValue(tracker, target, duration)` 或 `(tracker, start, target, duration)`。
+
+### 组合动画
+
+```cpp
+scene.play(succession(Create(circle, 0.5), Transform(circle, square, 0.5)));   // 串行
+scene.play(animation_group(FadeIn(a, 0.6), FadeIn(b, 0.6)));                   // 并行
+scene.play(lagged_start(0.1, Create(a), Create(b), Create(c)));                // 错开
+scene.play(SpeedModifier(Shift(circle, {2, 0}, 1.0), 2.0f));                    // 2 倍速
+scene.play(ThereAndBack(Rotate(circle, PI / 2, 1.0)));                        // 正放再倒放
+auto anim = lagged_start_map([](const MobjectPtr& m) { return Shift(m, {0, 1}, 1.0); },
+                             group->children(), 0.1);                         // 批量错开
+```
+
+* 组合本身是 `Animation`，可再嵌套、可 `clone()`（深拷贝子动画）。自身线性缓动，子动画各用自己的缓动。
+* 顺序型（`Succession` / `LaggedStart`）在 `recapture_start()` 里逐个推进前一个子动画再给下一个抓起点，
+  所以"先 Transform 再 Shift"起点不会跳回；`Scene::play` 自动调用，单独使用组合时记得手动调一次。
+* 还没开始的子动画只有定义了预状态（`Create` / `FadeIn`）才写起始状态，否则不会覆盖前面子动画的结果。
+* 嵌套 `ReplacementTransform` 的身份替换由 `Scene` 递归注册（`Animation::for_each`）。
+
+### 更多动画
+
+| API | 说明 |
+| --- | --- |
+| `ApplyFunction(target, fn, duration)` / `ApplyComplexFunction` | 按 `Vec2(const Vec2&)` 逐点变形；`PathMobject` 逐点插值（非均匀拉伸的木矩形不磨角），文字映射字形轮廓 |
+| `ApplyMethod(target, [](Mobject& m){ ... }, duration)` | 任意"原地修改"做成动画（改色、移动、改参数） |
+| `Uncreate` / `Unwrite` | `Create` 的逆过程：沿路径缩回 + 淡出 |
+| `ShowIncreasingSubsets(group, duration)` | 按子对象顺序逐个显示（`ceil(alpha*n)` 个） |
+| `Flash(target, color, radius, duration)` | 在目标中心扩散圆环并淡出（环作为临时子对象自动入场景） |
+| `CircleIndicate(target, color, duration, grow)` | 按目标包围盒画包围环，扩散并淡出 |
+
+### 新几何与变换
+
+| API | 说明 |
+| --- | --- |
+| `DashedLine` / `make_dashed_line` | 按 `dash/gap` 拆成多段独立描边（`dash_count()`） |
+| `Star(n, outer, inner)` / `make_star` | 2n 顶点星形 |
+| `Triangle(side)` / `make_triangle` | 等边三角形（`RegularPolygon(3, side/√3)`） |
+| `SurroundingRectangle(target, buff, color, width)` | 目标世界包围盒外扩 `buff` 的描边矩形（构造时取快照） |
+| `Mobject::apply_matrix(m00, m01, m10, m11)` | 2×2 线性变换作用于本地几何点 |
+| `Mobject::world_bounds(lo, hi)` | 递归收集自身 / 子对象 / 字形轮廓的世界包围盒 |
+| `Mobject::map_points(fn)` | 对本地几何点逐点映射（文字覆写为字形轮廓） |
+
+### 向量场与图表对象（`axes.hpp`）
+
+```cpp
+VectorField vf(axes, [](double x, double y) { return Vec2{-y, x}; }, 0.6, 0.6, 0.5, CYAN);
+PolarPlane  polar(3.0f, 3, 12);            // 同心圆 + 射线，children = rings + spokes
+ComplexPlane cp(3.0f, 2.0f);               // 实轴/虚轴 + ±1 ±2 ±i ±2i 标签
+BarChart chart({1.2f, 2.1f, 1.6f, 2.7f}, 0.55f, 0.22f, BLUE, 2.2f);
+```
+
+`Axes::point(x, y)` 给出已叠加对象位置的数学坐标 → 世界坐标；
+`VectorField` 忽略零向量格点，`arrow_count()` 可查箭头数；`BarChart::bar_height(i)` 按最大值归一化到 `max_height`。
+
+### 3D：多面体、球面、箭头与标签（`space3d.hpp`）
+
+```cpp
+auto cube   = make_cube({0, 0, 0}, 1.7f, view, BLUE, 0.014f);            // Polyhedron3D
+auto sphere = make_sphere({0, 0, 0}, 1.15f, view, RED, 28, 18);          // Surface3D + 背面剔除
+auto tetra  = make_tetrahedron({0, 0, 0}, 1.35f, view, GREEN);           // 另有 octahedron / icosahedron / dodecahedron
+auto arrow  = make_arrow3d({-2, 0, 0}, {2, 1.2f, 1.5f}, view, YELLOW);   // Arrow3D：四翼箭头
+auto label  = make_label3d("A", {1, 0.5f, 0}, view);                     // 2D Text 摆到投影位置
+scene.play(Orbit({cube, sphere, tetra, arrow}, -55.0f, 34.0f, 2.6));
+```
+
+> 场景级 3D 相机、`Label3D` 自动跟随与深度雾化见下面"3D 场景化"一小节。
+
+`Polyhedron3D`：任意顶点表 + 面表（面顶点按外围顺序即可），法向自动朝外定向、画家算法远→近排序、
+Lambert 光照（`set_shading/set_light/set_ambient`）、描边（`set_edges`）、`set_color` 保留明暗、
+`set_view` 重投影；`face_count()` / `visible_face_count()` / `depth_order()` 可检查剔除与排序。
+正十二面体由正二十面体对偶生成（顶点 = 面心、绕轴极角排序成五边形）。
+
+### 表格、数学表与代码块（`table.hpp`）
+
+```cpp
+Table table({{"x", "f(x)"}, {"0", "0"}, {"1", "1"}}, 1.5f, 0.58f, 0.34f, GREY, WHITE);
+MathTable mt({{"\\alpha", "\\beta"}, {"\\frac{1}{2}", "\\sqrt{2}"}});
+Code code("double f(double x) {\n    return x * x;\n}", 0.34f);   // Typewriter 等宽 + 背景板
+```
+
+* 网格线是 `Line` 子对象（描边），单元格用包围盒中心对齐；`cell(r, c)` / `line_at(i)` 取子对象。
+* `Code` 用 `FontFamily::Typewriter`（`KaTeX_Typewriter`），行首缩进按 0.525 em/空格手动补回
+  （`Text` 左对齐按墨迹对齐会吃掉行首空白）；`line_at(i)` 可取单行做 `Create` / 高亮。
+
+### LaTeX 字体切换（真实字形）
+
+| 命令 | 字体 | 说明 |
+| --- | --- | --- |
+| `\mathbb{R}` | `KaTeX_AMS-Regular`（`prefer=3`） | 双线黑板粗体（大写字母） |
+| `\mathbf{v}` | `KaTeX_Main-Bold`（`prefer=4`） | 粗体 |
+| `\mathcal{F}` | `KaTeX_Caligraphic-Regular`（`prefer=5`） | 花体（大写） |
+| `\mathtt{x}` | `KaTeX_Typewriter-Regular`（`prefer=6`） | 等宽 |
+| `\mathrm` / `\sin` 类 | 主字体（`prefer=0`） | 正体 |
+| `\mathit` | 数学斜体（`prefer=1`） | 斜体 |
+
+`FontSet::make(...)` 在原有 6 个参数后新增可选 `bold / caligraphic / typewriter`；
+`FontFamily` 新增 `Typewriter`。缺字时按 `prefer` 顺序回退，旧字体集（没有新字体）仍可正常工作。
+
+### 命令行配置（`config.hpp`，header-only）
+
+```cpp
+int main(int argc, char** argv) {
+    const RenderConfig cfg = parse_cli(argc, argv);
+    Scene scene(cfg.width, cfg.height, cfg.fps);
+    // ... 编排 ...
+    return scene.render(cfg.output.empty() ? "out.mp4" : cfg.output) ? 0 : 1;
+}
+```
+
+支持 `-ql`(854×480@15) / `-qm`(1280×720@30) / `-qh`(1920×1080@60) / `-qk`(3840×2160@60)、
+`-p/--preview`、`-s/--save_last_frame`、`-o/--output PATH`、`--fps N`、`--resolution WxH`；
+无法识别的参数原样忽略，方便叠加业务参数（如 `extensions` / `scene3d` 示例的 `--time T`）。
+
+### 示例：`examples/extensions.cpp`
+
+`extensions -ql -o output/extensions.apng`（约 11.7 s，854×480）依次展示三章：
+① 2D —— 数值追踪 + `\mathbb/\mathcal/\mathbf/\mathtt` 公式 + Star/虚线/包围框 + BarChart + Flash/CircleIndicate/Uncreate；
+② 3D —— 立方体/球面/四面体/`Arrow3D` + `Orbit` 环绕；
+③ 表格 —— `Table` + `MathTable` + `Code`，`Indicate` 收尾。
+`-s` 或 `--time T` 可只输出一帧 PNG（抓取指定时刻画面）。
+
+### 场景级 3D 相机、Label3D 跟随与深度雾化
+
+```cpp
+ThreeDScene scene(1280, 720, 60);
+scene.set_camera_orientation(view);                       // 一次设定，所有 3D 对象共享
+auto cube   = make_cube({0, 0, 0}, 1.8f, view, BLUE);
+auto label  = make_label3d("A", {0.9f, 0.9f, 0.9f}, view); // Label3D：锚在立方体顶点
+auto curve  = std::make_shared<SpaceCurve>(f, -2.3, 2.3, 92, view, YELLOW, 0.05f);
+scene.add(cube, curve, label);
+scene.set_fog(9.7f, 12.3f, 0.85f);                        // 深度雾化
+scene.play(FadeIn(cube, 0.7), Create(curve, 1.2));
+scene.move_camera(-55.0f, 34.0f, 2.8);                    // 相机转动：立方体/曲线/标签全部跟随
+```
+
+* `Scene::set_camera_orientation(yaw_deg, pitch_deg)` / `set_camera_orientation(const View3D&)`：
+  场景持有 `std::shared_ptr<View3D>`，立即作用于已有 3D 对象，之后 `add` 进去的 `Object3D`
+  自动采用；与 Manim 球坐标换算 `yaw = theta`、`pitch = 90° - phi`。
+* 兼容旧写法：若没有显式设过视角，场景会**采纳第一个加入的 3D 对象自带的 view**（`examples/space3d.cpp`
+  这类"每个对象传自己的 view"的代码行为完全不变），之后加入的对象对齐到该场景视角。
+* `Orbit` 在 `Scene::play` 里自动绑定场景视角并同步写回；`ThreeDScene::move_camera(yaw, pitch, dur)`
+  就是"空 targets 的 Orbit"——只转场景相机，场景内所有 3D 对象（含未列入 targets 的标签）一起转。
+* `Label3D`（`Text` + `Object3D`）：`anchor()` 是 3D 锚点、`set_offset()` 是屏幕偏移；
+  `set_view()` / 场景同步时自动 `move_to(view.project(anchor) + offset)`。
+  `make_label3d` 现在返回 `std::shared_ptr<Label3D>`，可直接链式调 `set_anchor / set_offset`。
+* `Primitive3D`：所有 `Object3D` 通过 `collect_primitives_3d()` 交出世界坐标图元，
+  `Renderer` 把连续的 3D 对象合成一个批次按 `depth` 远→近全局排序（稳定排序，确定性）：
+  `Surface3D` / `Polyhedron3D` 每个可见面一个图元（填充 + 描边合并）；`SpaceCurve` **逐段**拆图元，
+  所以穿过立方体的曲线前半段在前、后半段被面挡住；`Arrow3D` 主线 + 四翼；`Axes3D` 每根轴线；
+  `Label3D` 每个字形组一个图元（按锚点深度参与遮挡）。
+  2D 对象仍按场景顺序绘制，遇到 2D 对象前先 flush 已积累的 3D 批次，保持前后层次。
+* `Scene::set_fog(near, far, strength)` / `clear_fog()`：`t = clamp((depth-near)/(far-near), 0, 1)`，
+  颜色向背景色插值 `strength·t`、不透明度乘 `1 - strength·t`、描边线宽乘 `lerp(1, 0.45, t)`；
+  默认关闭（`strength = 0`），不影响既有画面。`Renderer::set_fog / set_background` 也可直接调用。
+
+示例：`examples/scene3d.cpp`（`scene3d -ql -o output/scene3d.apng`，约 7.8 s，854×480）：
+左半屏立方体 + 穿过它的正弦空间曲线 + 顶点标签 `A/O` 与曲线标注，右半屏球面与 `Sphere3D` 标签，
+`move_camera` 从 `(30°, 22°)` 转到 `(-55°, 34°)` 再转回；`-s` / `--time T` 可抓单帧。
+
+---
+
 ## 测试
 
 ```bash
@@ -804,6 +997,17 @@ ctest --test-dir build --output-on-failure
   **填充方式**（Solid/Translucent/Wireframe/SolidWireframe 的 filled/描边/线色、`fill_alpha`、显式网格线、
   clone 保留）、`Theme` 三套配色的前景/背景亮度对比与 `Scene::set_background` 实际像素；
   `Polygon` / `RegularPolygon`（外接圆半径、首顶点朝上、三角形、clone 保留参数）。共 437 条断言。
+* `tests/test_extensions.cpp`：阶段 5 补齐能力（245 条断言）。组合动画 `Succession`/`AnimationGroup`/
+  `LaggedStart`/`SpeedModifier`/`ThereAndBack`/`LaggedStartMap` 的时长与中途状态、深拷贝不共享子动画；
+  `updater` 使用场景绝对时间、乱序渲染确定；`ValueTracker` + `DecimalNumber` + `ChangeNumericValue`
+  联动出字；`ApplyFunction` 逐点形变、`ApplyMethod`、`Uncreate`、`ShowIncreasingSubsets`、`Flash`、
+  `CircleIndicate`；`DashedLine`/`Star`/`Triangle`/`SurroundingRectangle`/`apply_matrix`；
+  `VectorField`/`PolarPlane`/`ComplexPlane`/`BarChart`；球面与正多面体面数、立方体可见面、`Orbit` 重投影、
+  `Arrow3D`、`make_label3d`；`Table`/`MathTable`/`Code`；`\mathbb`/`\mathcal`/`\mathbf`/`\mathtt` 字形与等宽字体族；
+  场景级 3D 相机（`set_camera_orientation` / `ThreeDScene::move_camera` / `Orbit` 衔接 / 旧写法兼容）、
+  `Label3D` 自动跟随（含中途时刻与重复渲染确定性）、`Primitive3D` 图元收集与全局深度排序、
+  穿过立方体的曲线前后段深度关系、深度雾化开/关画面差异；
+  `parse_cli` 档位、覆盖与未知参数。
 * `tests/ttf_crosscheck.cpp`：本库的 TrueType 解析器与 **fontTools**（业界参考实现）
   逐码位交叉校验 `advance` 与轮廓数——673 个码位 0 不符。
 
@@ -922,9 +1126,9 @@ PNG 编码器也做过独立校验：用 Python 的 `zlib` 解码本库输出的
 
 * **预览窗口**：SDL2 实时预览（当前只支持离渲染）。
 * **换 Skia 渲染后端**：只影响 `Canvas` 的实现，`Mobject` / `Animation` / `Scene` 不用改。
-* **3D 进阶**：深度雾化与线宽随深度变化、球面相机 `Camera3D` 与场景级 3D 相机、
-  3D 箭头与标签、任意三角网格（非参数曲面）、锁定 3D 轴的组合镜头。
-* **更完整的 LaTeX 支持**：真正的 OpenType 数学布局（MATH 断连表）、
-  `\mathbb` 真黑板体（需要额外字体）、多行公式整体编号。
-* **更多数学对象**：向量（带标签的 `Arrow` 封装）、`Dot` 网格、极坐标曲线。
-* **复刻 3Blue1Brown 片段**作为 showcase（`examples/function_graph.cpp` 已经是雏形）。
+* **3D 进阶**：任意三角网格（非参数曲面）、锁定 3D 轴的组合镜头、球面相机 `Camera3D` 视角控制器。
+* **更完整的 LaTeX 支持**：真正的 OpenType 数学布局（MATH 断连表）、多行公式整体编号（`align` 带编号）。
+* **更多数学对象**：带标签的向量、`Dot` 网格、极坐标曲线函数、范围/值域自适应坐标轴。
+* **3D 进阶（剩余）**：`MultiCamera` / 分屏、逐像素深度缓冲（透明面与复杂相交的精确排序）。
+* **交互与生态**：SDL2 实时预览、`InteractiveScene`、GIF/WebM 导出、SVG 导入。
+* **复刻 3Blue1Brown 片段**作为 showcase（`examples/function_graph.cpp` 已是雏形，`extensions.cpp` 展示 3D 多面体）。

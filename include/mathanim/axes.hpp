@@ -31,6 +31,9 @@ public:
     /// 加网格
     Axes& add_grid(double step = 1.0, const Color& color = DARK_GREY, float width = 0.01f);
 
+    /// 数学坐标 → 世界坐标（已叠加对象当前位置；不处理对象自身的旋转 / 缩放）
+    Vec2 point(double x, double y) const { return to_screen(x, y) + position_; }
+
     float x_min() const { return x_min_; }
     float x_max() const { return x_max_; }
     float y_min() const { return y_min_; }
@@ -135,5 +138,111 @@ public:
 
     std::unique_ptr<Mobject> clone() const override;
 };
+
+// ---------------------------------------------------------------------------
+// 向量场 / 极坐标网格 / 复平面 / 柱状图（Manim: VectorField, PolarPlane,
+// ComplexPlane, BarChart）
+// ---------------------------------------------------------------------------
+
+/// 向量场：在坐标网格上为每个采样点画一根箭头。
+/// field(x, y) 返回数学坐标系下的向量；箭头终点 = (x + fx*scale, y + fy*scale) 映射到屏幕。
+class MATHANIM_API VectorField : public Mobject {
+public:
+    VectorField(const Axes& axes, std::function<Vec2(double, double)> field,
+                double x_step = 0.6, double y_step = 0.6, double scale = 0.5,
+                const Color& color = BLUE, float width = 0.03f, float head_length = 0.16f);
+
+    std::size_t arrow_count() const { return children_.size(); }
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void regenerate();
+
+    Axes axes_;
+    std::function<Vec2(double, double)> field_;
+    double x_step_{0.6};
+    double y_step_{0.6};
+    double scale_{0.5};
+    Color color_{BLUE};
+    float width_{0.03f};
+    float head_length_{0.16f};
+};
+
+/// 极坐标网格：同心圆 + 从原点发散的射线（children 依次为圆环、射线）
+class MATHANIM_API PolarPlane : public Mobject {
+public:
+    explicit PolarPlane(float radius = 3.0f, int rings = 3, int spokes = 12,
+                        const Color& color = BLUE, float width = 0.025f);
+
+    int ring_count() const { return rings_; }
+    int spoke_count() const { return spokes_; }
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void rebuild();
+
+    float radius_;
+    int rings_;
+    int spokes_;
+    Color color_;
+    float width_;
+};
+
+/// 复平面：实轴 + 虚轴 + 原点与 ±1、±i（范围够大时还有 ±2、±2i）刻度标签
+class MATHANIM_API ComplexPlane : public Axes {
+public:
+    explicit ComplexPlane(float real_range = 3.0f, float imag_range = 2.0f, float width = 10.0f,
+                          float height = 6.0f, const Color& real_color = WHITE,
+                          const Color& imag_color = BLUE, float font_size = 0.3f);
+
+    float real_range() const { return real_range_; }
+    float imag_range() const { return imag_range_; }
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    float real_range_{3.0f};
+    float imag_range_{2.0f};
+    float width_{10.0f};
+    float height_{6.0f};
+    Color real_color_{WHITE};
+    Color imag_color_{BLUE};
+    float font_size_{0.3f};
+};
+
+/// 柱状图：一组竖直矩形并排，底边在 y = -max_height/2，整体水平居中
+class MATHANIM_API BarChart : public Mobject {
+public:
+    explicit BarChart(std::vector<float> values, float bar_width = 0.7f, float gap = 0.2f,
+                      const Color& color = BLUE, float max_height = 4.0f);
+
+    std::size_t bar_count() const { return children_.size(); }
+    /// 第 i 根柱子（Rectangle 子对象）
+    MobjectHandle bar_at(std::size_t i) const;
+    /// 第 i 根柱子的高度（世界单位；负值按 0 处理）
+    float bar_height(std::size_t i) const;
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void rebuild();
+
+    std::vector<float> values_;
+    float bar_width_{0.7f};
+    float gap_{0.2f};
+    float max_height_{4.0f};
+    Color color_{BLUE};
+};
+
+MATHANIM_API MobjectHandle make_vector_field(const Axes& axes,
+                                              std::function<Vec2(double, double)> field,
+                                              double x_step = 0.6, double y_step = 0.6,
+                                              double scale = 0.5, const Color& color = BLUE,
+                                              float width = 0.03f);
+MATHANIM_API MobjectHandle make_polar_plane(float radius = 3.0f, int rings = 3, int spokes = 12,
+                                            const Color& color = BLUE, float width = 0.025f);
+MATHANIM_API MobjectHandle make_complex_plane(float real_range = 3.0f, float imag_range = 2.0f,
+                                              float width = 10.0f, float height = 6.0f);
+MATHANIM_API MobjectHandle make_bar_chart(std::vector<float> values, float bar_width = 0.7f,
+                                          float gap = 0.2f, const Color& color = BLUE,
+                                          float max_height = 4.0f);
 
 }  // namespace mathanim
