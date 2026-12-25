@@ -29,14 +29,33 @@ DRY_RUN=0
 SELF="$0"
 DETECT_SOURCE=""
 DETECTED_ROOT=""
-TMPDIR=""
+WORKDIR=""
 
 cleanup() {
-    if [ -n "$TMPDIR" ] && [ -d "$TMPDIR" ]; then
-        rm -rf "$TMPDIR"
+    if [ -n "$WORKDIR" ] && [ -d "$WORKDIR" ]; then
+        rm -rf "$WORKDIR"
     fi
 }
 trap cleanup EXIT HUP INT TERM
+
+# Termux has no /tmp directory; never hardcode one. Respect the environment's
+# TMPDIR first, then Termux/Android and user-writable fallback locations.
+create_workdir() {
+    local c
+    local -a bases=()
+    [ -n "${TMPDIR:-}" ] && bases+=("$TMPDIR")
+    [ -n "${PREFIX:-}" ] && bases+=("$PREFIX/tmp")
+    bases+=("/data/data/com.termux/files/usr/tmp" "/data/local/tmp")
+    [ -n "${HOME:-}" ] && bases+=("$HOME")
+    bases+=("/tmp" ".")
+    for c in "${bases[@]}"; do
+        [ -d "$c" ] || continue
+        if mktemp -d "$c/mathanim-installer.XXXXXX" 2>/dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
 
 host_arch() {
     uname -m 2>/dev/null || printf 'unknown'
@@ -404,12 +423,15 @@ extract_embedded_payload() {
     if [ -z "$line" ]; then
         return 1
     fi
-    TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/mathanim-installer.XXXXXX")"
-    if ! tail -n +"$line" "$SELF" | tar -xzf - -C "$TMPDIR" 2>/dev/null; then
+    if ! WORKDIR="$(create_workdir)"; then
+        err "无法创建临时目录（可设置 TMPDIR 指向可写目录）。"
+        return 1
+    fi
+    if ! tail -n +"$line" "$SELF" | tar -xzf - -C "$WORKDIR" 2>/dev/null; then
         err "内置载荷解压失败。"
         return 1
     fi
-    PAYLOAD_DIR="$TMPDIR"
+    PAYLOAD_DIR="$WORKDIR"
     return 0
 }
 
