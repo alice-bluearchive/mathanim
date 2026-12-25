@@ -277,38 +277,59 @@ installer/windows/build.sh
 ANSI 代码页映射为 936（脚本内部会设置 `LANG=zh_CN.GBK LC_ALL=zh_CN.GBK`），
 否则 MSI 表里的中文会被 Wine 的 MSI 导入按 CP1252 解码而乱码。
 
-### Linux / Termux 版 MinGW-w64 SDK 安装器（无扩展名）
+### Linux / Termux 跨架构安装器与原生视频构建（无扩展名）
 
-`dist/mathanim-0.1.0-mingw64-linux-installer`（**没有后缀名**）是自解压的一键
-安装脚本：前半段是 bash 脚本，后半段内嵌 tar.gz 载荷（头文件 + x64 MinGW-w64
-库 + 安装清单）。脚本只用 bash 和 coreutils 等常规命令，**不含任何架构专用
-原生二进制**，因此同一份文件可用于 x86_64、aarch64、armv7l 等 Linux 设备，
-也可在 Android 的 Termux（bionic，无需 root）里运行，安装到 Termux 的
-`llvm-mingw-w64` 工具链。
+`dist/mathanim-0.1.0-mingw64-linux-installer`（**没有后缀名**）是自解压的
+bash 脚本：前半段是脚本，后半段内嵌 tar.gz 载荷，同时包含
 
-Linux 桌面 / 服务器：
+1. **纯 C++17 完整源码**（`include/`、`src/`、`examples/`、`CMakeLists.txt`、
+   预生成 `version.hpp`）—— 可在当前设备直接用本机 `clang++` / `g++` 编译出
+   **适配本机 CPU 架构**的原生库与可执行程序，并直接渲染出视频/动画；
+2. **x64 MinGW-w64 精简 SDK**（头文件 + Windows 库）—— 可选安装到已有
+   MinGW-w64 工具链，供交叉编译 Windows 程序。
+
+脚本本体只用 bash 和 coreutils，**不含任何架构专用原生二进制**，因此同一份
+文件可用于 x86_64、aarch64、armv7l 等 Linux 与 Android/Termux（bionic，无需 root）。
+
+#### 原生视频模式（Termux 默认，也可用 `--video` 显式指定）
+
+在 Termux 下不带参数运行即进入此模式：用本机编译器编译 mathanim，并运行
+`circle_to_square` 示例产出 `circle_to_square.apng`（库自带 APNG 编码，
+**无需 ffmpeg**）。安装了带 `libx264` 的 ffmpeg 后可直接产出 MP4。
+
+```bash
+pkg update && pkg install clang           # 需要 C++ 编译器
+# Termux 没有 /bin、/usr/bin，请用 bash 调用（或先 pkg install termux-exec）：
+bash mathanim-0.1.0-mingw64-linux-installer              # 产出 circle_to_square.apng
+
+pkg install ffmpeg                        # 可选，用于 MP4
+bash mathanim-0.1.0-mingw64-linux-installer --video out.mp4
+bash mathanim-0.1.0-mingw64-linux-installer --video out.apng
+
+# 把你自己的 C++ 场景编译为本机架构的可执行程序：
+bash mathanim-0.1.0-mingw64-linux-installer --build app.cpp -o app
+./app
+```
+
+Linux 桌面/服务器同样可以用 `--video` / `--build` 直接产出视频，例如：
 
 ```bash
 chmod +x mathanim-0.1.0-mingw64-linux-installer
-./mathanim-0.1.0-mingw64-linux-installer              # 自动探测；找不到时在终端交互询问
-./mathanim-0.1.0-mingw64-linux-installer --dry-run    # 只显示计划，不写入
-sudo ./mathanim-0.1.0-mingw64-linux-installer --root /usr/x86_64-w64-mingw32
-sudo ./mathanim-0.1.0-mingw64-linux-installer --uninstall --yes
+./mathanim-0.1.0-mingw64-linux-installer --video demo.mp4
+./mathanim-0.1.0-mingw64-linux-installer --build examples/hello.cpp -o hello
 ```
 
-Termux（Android）：
+原生库、头文件与示例默认构建并缓存在
+`${XDG_DATA_HOME:-$HOME/.local/share}/mathanim-native`，加 `--rebuild` 可强制
+重编；`--build` 会复用已编译的 `libmathanim.a`，后续编译只需链接一步。
+
+#### MinGW-w64 SDK 模式（Linux 默认，或 `--sdk-only`）
 
 ```bash
-pkg update && pkg install llvm-mingw-w64
-# Termux 没有 /bin、/usr/bin，直接 ./file 可能报 No such file or directory，
-# 用 bash 调用即可（或者先 pkg install termux-exec 再 ./file）：
-bash mathanim-0.1.0-mingw64-linux-installer
-
-# 安装后可直接在 Termux 中交叉编译 Windows 程序：
-x86_64-w64-mingw32-clang++ app.cpp -std=c++17 -lmathanim -o app.exe
-
-# 卸载：
-bash mathanim-0.1.0-mingw64-linux-installer --uninstall --yes
+./mathanim-0.1.0-mingw64-linux-installer                 # 自动探测；找不到时终端交互询问
+./mathanim-0.1.0-mingw64-linux-installer --dry-run       # 只显示计划，不写入
+sudo ./mathanim-0.1.0-mingw64-linux-installer --root /usr/x86_64-w64-mingw32 --yes
+sudo ./mathanim-0.1.0-mingw64-linux-installer --uninstall --yes
 ```
 
 探测顺序：先读 `MATHANIM_MINGW64_ROOT`、`MINGW64_ROOT`、`MINGW64_HOME`、
@@ -321,17 +342,20 @@ bash mathanim-0.1.0-mingw64-linux-installer --uninstall --yes
 `llvm-mingw` 风格布局）；最后检查 `/usr/x86_64-w64-mingw32`、
 `/usr/x86_64-w64-mingw32/sys-root/mingw`、`/usr/local/x86_64-w64-mingw32`、
 `/opt/...`、`~/.local/...`、`~/mingw64` 等常见目录。都没有时会在终端交互式
-询问根目录（支持相对路径和 `~`，无效会重问，输入 `q` 退出；非交互无输入时
-报错退出）。输出会标明 `运行环境: Termux/Android (aarch64)` 或
-`Linux (x86_64)` 等。
+询问根目录（支持相对路径和 `~`，无效会重问，输入 `q` 退出）。输出会标明
+`运行环境: Termux/Android (aarch64)` 或 `Linux (x86_64)` 等。
 
-装到 Debian/Ubuntu 的交叉 sysroot（`/usr/x86_64-w64-mingw32`）后可直接：
+> **C++ 标准库 ABI 注意**：本仓库发布的 Windows `libmathanim.a` 由
+> MinGW-w64 **GCC（libstdc++，`__cxx11` ABI）** 编译，只能用同样使用
+> libstdc++ 的 `x86_64-w64-mingw32-g++` 链接。Termux `llvm-mingw-w64` 的
+> `x86_64-w64-mingw32-clang++` 默认使用 **libc++**，直接链接静态库会出现大量
+> `std::__cxx11::basic_string` / `std::filesystem` 未定义符号；而且即便链接成功，
+> 产物也是 Windows `.exe`，无法在 Termux 上运行。在 Termux 上请直接使用上面的
+> **原生视频模式 / `--build`**（由本机 clang++ 编译源码，产出当前架构程序）。
+> 安装器也会自动探测 `$TMPDIR`、`$PREFIX/tmp`、`/data/local/tmp`、`/tmp`、`$HOME`
+> 作为解压临时目录，不依赖 Termux 不存在的 `/tmp`。
 
-```bash
-x86_64-w64-mingw32-g++ app.cpp -std=c++17 -lmathanim -o app.exe
-```
-
-安装器会额外写入 `share/mathanim/mingw64-sdk.manifest`（清单）；`--uninstall`
+SDK 模式会写入 `share/mathanim/mingw64-sdk.manifest`（清单）；`--uninstall`
 只删除清单里属于 mathanim 的文件并清理空目录。脚本源码在
 `installer/linux/install.sh`，重新打包：
 

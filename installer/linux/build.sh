@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Build the extensionless self-extracting Linux/Termux installer for the
-# mathanim MinGW-w64 SDK. The output is a portable bash script (works on
-# x86_64, aarch64, armv7l, ... Linux and inside Termux).
+# Build the extensionless self-extracting Linux/Termux installer/builder for
+# mathanim. It embeds BOTH the MinGW-w64 Windows SDK payload and the pure C++17
+# source tree, so the resulting portable bash script (no arch-specific binary)
+# can build native programs and render videos on x86_64, aarch64, armv7l, ...
+# Linux and inside Termux (Android).
 #
 # Usage:
 #   installer/linux/build.sh [--payload DIR] [--output FILE]
@@ -70,6 +72,22 @@ else
     fi
 fi
 
+# ---- add the pure-C++17 native source tree for cross-arch video builds ----
+NATIVE_STAGE="$STAGE/native"
+if [ ! -d "$NATIVE_STAGE/src" ]; then
+    mkdir -p "$NATIVE_STAGE/include" "$NATIVE_STAGE/generated/mathanim" \
+             "$NATIVE_STAGE/examples" "$NATIVE_STAGE/src"
+    cp -a "$REPO/include/." "$NATIVE_STAGE/include/"
+    cp -a "$REPO/src/." "$NATIVE_STAGE/src/"
+    cp -a "$REPO/examples/." "$NATIVE_STAGE/examples/"
+    cp "$REPO/CMakeLists.txt" "$NATIVE_STAGE/CMakeLists.txt"
+    sed -e 's/@PROJECT_VERSION_MAJOR@/0/g' \
+        -e 's/@PROJECT_VERSION_MINOR@/1/g' \
+        -e 's/@PROJECT_VERSION_PATCH@/0/g' \
+        -e 's/@PROJECT_VERSION@/0.1.0/g' \
+        "$REPO/include/mathanim/version.hpp.in" > "$NATIVE_STAGE/generated/mathanim/version.hpp"
+fi
+
 if [ ! -f "$HERE/install.sh" ]; then
     echo "error: missing $HERE/install.sh" >&2
     exit 1
@@ -79,7 +97,7 @@ mkdir -p "$(dirname "$OUTPUT")"
 TMP_OUT="$TMPDIR_BUILD/installer"
 cat "$HERE/install.sh" > "$TMP_OUT"
 printf '\n__MATHANIM_PAYLOAD_BELOW__\n' >> "$TMP_OUT"
-LC_ALL=C tar -czf - -C "$STAGE" include lib bin >> "$TMP_OUT"
+LC_ALL=C tar -czf - -C "$STAGE" include lib bin native >> "$TMP_OUT"
 mv "$TMP_OUT" "$OUTPUT"
 chmod 0755 "$OUTPUT"
 
