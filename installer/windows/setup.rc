@@ -1,0 +1,47 @@
+#include <winresrc.h>
+
+#pragma code_page(65001)
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+1 24 "setup.manifest"
+
+1000 DIALOGEX 0, 0, 300, 196
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "mathanim"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    LTEXT           "", 1001, 14, 12, 272, 18
+    LTEXT           "", 1002, 14, 32, 272, 34
+    LTEXT           "", 1003, 14, 68, 272, 10
+    EDITTEXT        1004, 14, 80, 230, 14, ES_AUTOHSCROLL
+    PUSHBUTTON      "", 1005, 248, 80, 38, 14
+    LTEXT           "", 1006, 14, 100, 272, 30
+    LTEXT           "", 1007, 14, 132, 272, 12
+    LTEXT           "", 1008, 14, 176, 150, 10
+    PUSHBUTTON      "", 1009, 168, 172, 58, 16
+    PUSHBUTTON      "", 1010, 230, 172, 56, 16
+END
+
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "alice-bluearchive"
+            VALUE "FileDescription", "mathanim MinGW-w64 SDK installer"
+            VALUE "FileVersion", "0.1.0"
+            VALUE "ProductName", "mathanim MinGW-w64 SDK"
+            VALUE "ProductVersion", "0.1.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

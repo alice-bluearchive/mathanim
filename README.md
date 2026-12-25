@@ -151,7 +151,62 @@ cmake --build build/downstream && ./build/downstream/downstream.exe
 
 > MinGW 下 `-lmathanim` 会优先命中导入库 `libmathanim.dll.a`；想强制静态链接用 `-l:libmathanim.a`。
 
-### Windows MSI 安装包（自动定位 MinGW-w64，一键安装 SDK）
+### Windows EXE 安装器（x64 / x86，原生单文件，支持纯终端）
+
+`dist/mathanim-0.1.0-win64-setup.exe`（x64，内置 x64 SDK）和
+`dist/mathanim-0.1.0-win32-setup.exe`（x86，内置 i686 SDK）是原生 Windows
+单文件安装器：一个文件同时包含安装程序、精简 SDK 载荷（头文件 + 静态库 +
+导入库 + 动态库）和卸载器，不依赖 .NET / WiX / PowerShell。默认启动图形界面，
+也可以在没有桌面的环境（Windows Server Core、SSH、自动化脚本）里用终端安装：
+
+```bat
+mathanim-0.1.0-win64-setup.exe                         :: 图形界面（自动探测；找不到时提示输入/浏览）
+mathanim-0.1.0-win64-setup.exe --console               :: 纯终端交互安装（找不到时在终端询问）
+mathanim-0.1.0-win64-setup.exe --silent                :: 静默安装（自动探测；找不到返回非零退出码）
+mathanim-0.1.0-win64-setup.exe --root C:\msys64\mingw64 --silent
+mathanim-0.1.0-win64-setup.exe --uninstall --console   :: 终端卸载（--yes 跳过确认）
+mathanim-0.1.0-win32-setup.exe --console               :: 32 位安装器（i686-w64-mingw32 工具链）
+```
+
+* **x64 版**定位 `x86_64-w64-mingw32` 工具链：环境变量
+  `MATHANIM_MINGW64_ROOT`、`MINGW64_ROOT`、`MINGW64_HOME`、`MINGW_HOME`、
+  `MINGW_ROOT`、`MINGW64_PREFIX`、`MINGW_PREFIX`、`MSYSTEM_PREFIX`、`MSYS2_ROOT`
+  等 → `MSYSTEM=MINGW64` → `PATH` 中的 `...\bin`（含 MSYS2 的
+  `<msys>\mingw64\bin`、`<msys>\usr\bin`）→ 各磁盘常见目录
+  （`msys64\mingw64`、`msys2\mingw64`、`mingw64`、`Program Files` 等）。
+* **x86 版**（PE32）同理，定位 `i686-w64-mingw32` 工具链（MSYS2 `mingw32`、
+  独立的 i686 MinGW-w64 等），安装的是 32 位 `libmathanim.dll` / `.a` / `.dll.a`。
+* 安装写入 `include\mathanim`、`lib`、`bin\libmathanim.dll`，并写入
+  `share\mathanim\mingw64-sdk.manifest` 与 `share\mathanim\uninstall.exe`，
+  在注册表 `...\Uninstall\MathanimMingw64Sdk`（x86 为 `MathanimMingw32Sdk`）
+  登记卸载项（`DisplayName`、`InstallLocation`、`UninstallString` 等）。
+* 找不到有效根目录时：图形界面会提示并让用户输入或点“浏览...”选择；终端模式
+  会循环询问（无效会重问，输入 `q` 退出）；静默模式直接报错并以退出码 2 结束。
+* 卸载只删除清单里属于 mathanim 的文件并清理空目录，不碰工具链其他文件；
+  卸载器会自删除并移除自己的注册表项。其他参数：`--gui` 强制图形界面、
+  `-y/--yes`、`-V/--version`、`-h/--help`。
+* 只支持终端时可用 `--console`（或直接重定向输入）；GUI 不可用时会自动退回终端。
+
+重新构建（需要 `x86_64-w64-mingw32-gcc` 与 `i686-w64-mingw32-gcc`）：
+
+```bash
+# 可选：先交叉编译 32 位库（x64 已有 build-mingw / slim.zip）
+cmake -S . -B build-mingw32 -G Ninja -DCMAKE_SYSTEM_NAME=Windows \
+  -DCMAKE_CXX_COMPILER=i686-w64-mingw32-g++ -DCMAKE_RC_COMPILER=i686-w64-mingw32-windres \
+  -DCMAKE_BUILD_TYPE=Release -DMATHANIM_BUILD_EXAMPLES=OFF -DMATHANIM_BUILD_TESTS=OFF
+cmake --build build-mingw32
+
+installer/windows/build-setup.sh --arch all
+# 可选参数：--payload DIR（x64 载荷目录）、--payload-x86 DIR、--outdir DIR
+```
+
+源码在 `installer/windows/`：`setup.c`（同时编译安装器与卸载器，按 `_WIN64`
+自动选择 x86_64/i686 三元组与 `mingw64`/`mingw32` 路径）、`setup.rc`、
+`setup.manifest`、`build-setup.sh`；载荷打包脚本为 `installer/common/pack_payload.py`。
+`setup.exe` 使用单个合并资源节内嵌载荷（101）和卸载器（102），并用外部 strip
+压缩体积（绕开 GNU ld PE32 在 `--gc-sections -s` 下损坏 `.rsrc` 的问题）。
+
+### Windows MSI 安装包（旧版，保留兼容；自动定位 MinGW-w64，一键安装 SDK）
 
 `installer/windows/` 下的独立安装器会生成 `dist/mathanim-0.1.0-win64.msi`
 （x64，per-machine，固定 `UpgradeCode` 便于以后升级）。它把精简版 SDK
@@ -222,27 +277,53 @@ installer/windows/build.sh
 ANSI 代码页映射为 936（脚本内部会设置 `LANG=zh_CN.GBK LC_ALL=zh_CN.GBK`），
 否则 MSI 表里的中文会被 Wine 的 MSI 导入按 CP1252 解码而乱码。
 
-### Linux 版 MinGW-w64 SDK 安装器
+### Linux / Termux 版 MinGW-w64 SDK 安装器（无扩展名）
 
-`dist/mathanim-0.1.0-mingw64-linux-installer.run` 是自解压的一键安装脚本
-（把同一份精简版 MinGW-w64 SDK 装进 Linux 上的 MinGW-w64 交叉工具链）：
+`dist/mathanim-0.1.0-mingw64-linux-installer`（**没有后缀名**）是自解压的一键
+安装脚本：前半段是 bash 脚本，后半段内嵌 tar.gz 载荷（头文件 + x64 MinGW-w64
+库 + 安装清单）。脚本只用 bash 和 coreutils 等常规命令，**不含任何架构专用
+原生二进制**，因此同一份文件可用于 x86_64、aarch64、armv7l 等 Linux 设备，
+也可在 Android 的 Termux（bionic，无需 root）里运行，安装到 Termux 的
+`llvm-mingw-w64` 工具链。
+
+Linux 桌面 / 服务器：
 
 ```bash
-chmod +x mathanim-0.1.0-mingw64-linux-installer.run
-./mathanim-0.1.0-mingw64-linux-installer.run              # 自动探测，找不到时交互询问
-./mathanim-0.1.0-mingw64-linux-installer.run --dry-run    # 只显示计划
-sudo ./mathanim-0.1.0-mingw64-linux-installer.run --root /usr/x86_64-w64-mingw32
-sudo ./mathanim-0.1.0-mingw64-linux-installer.run --uninstall --yes
+chmod +x mathanim-0.1.0-mingw64-linux-installer
+./mathanim-0.1.0-mingw64-linux-installer              # 自动探测；找不到时在终端交互询问
+./mathanim-0.1.0-mingw64-linux-installer --dry-run    # 只显示计划，不写入
+sudo ./mathanim-0.1.0-mingw64-linux-installer --root /usr/x86_64-w64-mingw32
+sudo ./mathanim-0.1.0-mingw64-linux-installer --uninstall --yes
 ```
 
-探测顺序和 Windows 版一致：先读 `MATHANIM_MINGW64_ROOT`、`MINGW64_ROOT`、
-`MINGW64_HOME`、`MINGW_HOME`、`MINGW_ROOT`、`MINGW64_PREFIX`、`MINGW_PREFIX`、
-`MINGW64_SYSROOT`、`MINGW_SYSROOT`、`MSYSTEM_PREFIX`、`MSYS2_ROOT` 等环境变量；
-再看 `PATH` 里的 `x86_64-w64-mingw32-g++` / `x86_64-w64-mingw32-gcc` 推导出的
-工具链/ sysroot 根目录；最后检查 `/usr/x86_64-w64-mingw32`、
+Termux（Android）：
+
+```bash
+pkg update && pkg install llvm-mingw-w64
+# Termux 没有 /bin、/usr/bin，直接 ./file 可能报 No such file or directory，
+# 用 bash 调用即可（或者先 pkg install termux-exec 再 ./file）：
+bash mathanim-0.1.0-mingw64-linux-installer
+
+# 安装后可直接在 Termux 中交叉编译 Windows 程序：
+x86_64-w64-mingw32-clang++ app.cpp -std=c++17 -lmathanim -o app.exe
+
+# 卸载：
+bash mathanim-0.1.0-mingw64-linux-installer --uninstall --yes
+```
+
+探测顺序：先读 `MATHANIM_MINGW64_ROOT`、`MINGW64_ROOT`、`MINGW64_HOME`、
+`MINGW_HOME`、`MINGW_ROOT`、`MINGW64_PREFIX`、`MINGW_PREFIX`、`MINGW64_SYSROOT`、
+`MINGW_SYSROOT`、`MSYSTEM_PREFIX`、`MSYS2_ROOT` 等环境变量；再看 Termux
+`$PREFIX` 下的 `$PREFIX/opt/llvm-mingw-w64/x86_64-w64-mingw32`（以及
+`$PREFIX/x86_64-w64-mingw32` 等）；再根据 `PATH` 里的
+`x86_64-w64-mingw32-g++` / `-gcc` / `-g++-posix` / `-gcc-posix` /
+`-clang++` / `-clang` 推导出工具链/sysroot 根目录（含 `-print-sysroot` 和
+`llvm-mingw` 风格布局）；最后检查 `/usr/x86_64-w64-mingw32`、
 `/usr/x86_64-w64-mingw32/sys-root/mingw`、`/usr/local/x86_64-w64-mingw32`、
-`/opt/...`、`~/.local/...` 等常见目录。都没有时会交互式提示用户输入或粘贴
-MinGW-w64 根目录（无效会重问，输入 `q` 退出；在非交互环境无输入时报错退出）。
+`/opt/...`、`~/.local/...`、`~/mingw64` 等常见目录。都没有时会在终端交互式
+询问根目录（支持相对路径和 `~`，无效会重问，输入 `q` 退出；非交互无输入时
+报错退出）。输出会标明 `运行环境: Termux/Android (aarch64)` 或
+`Linux (x86_64)` 等。
 
 装到 Debian/Ubuntu 的交叉 sysroot（`/usr/x86_64-w64-mingw32`）后可直接：
 
@@ -252,10 +333,10 @@ x86_64-w64-mingw32-g++ app.cpp -std=c++17 -lmathanim -o app.exe
 
 安装器会额外写入 `share/mathanim/mingw64-sdk.manifest`（清单）；`--uninstall`
 只删除清单里属于 mathanim 的文件并清理空目录。脚本源码在
-`installer/linux/install.sh`，重新打包 `.run`：
+`installer/linux/install.sh`，重新打包：
 
 ```bash
-installer/linux/build.sh
+installer/linux/build.sh    # 输出 dist/mathanim-0.1.0-mingw64-linux-installer
 ```
 
 ### Linux 构建、打包与运行

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build the self-extracting Linux installer for the mathanim MinGW-w64 SDK.
+# Build the extensionless self-extracting Linux/Termux installer for the
+# mathanim MinGW-w64 SDK. The output is a portable bash script (works on
+# x86_64, aarch64, armv7l, ... Linux and inside Termux).
 #
 # Usage:
 #   installer/linux/build.sh [--payload DIR] [--output FILE]
@@ -13,7 +15,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 VERSION="0.1.0"
-OUTPUT="$REPO/dist/mathanim-${VERSION}-mingw64-linux-installer.run"
+OUTPUT="$REPO/dist/mathanim-${VERSION}-mingw64-linux-installer"
 PAYLOAD_DIR=""
 
 while [ $# -gt 0 ]; do
@@ -29,7 +31,7 @@ while [ $# -gt 0 ]; do
         --output=*)
             OUTPUT="${1#*=}"; shift ;;
         -h|--help)
-            sed -n '2,12p' "$0"; exit 0 ;;
+            sed -n '2,15p' "$0"; exit 0 ;;
         *)
             echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -74,7 +76,7 @@ if [ ! -f "$HERE/install.sh" ]; then
 fi
 
 mkdir -p "$(dirname "$OUTPUT")"
-TMP_OUT="$TMPDIR_BUILD/installer.run"
+TMP_OUT="$TMPDIR_BUILD/installer"
 cat "$HERE/install.sh" > "$TMP_OUT"
 printf '\n__MATHANIM_PAYLOAD_BELOW__\n' >> "$TMP_OUT"
 LC_ALL=C tar -czf - -C "$STAGE" include lib bin >> "$TMP_OUT"
