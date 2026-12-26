@@ -4,11 +4,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <set>
+#include <string_view>
 #include <unordered_map>
 
 #include "paths.hpp"
@@ -715,6 +719,8 @@ Box layout_matrix(const FontSet& fonts, const Node& node, float size);
 Box layout_delimited(const FontSet& fonts, const Node& node, float size);
 Box layout_accent(const FontSet& fonts, const Node& node, float size);
 Box layout_binom(const FontSet& fonts, const Node& node, float size);
+Box layout_brace(const FontSet& fonts, const Node& node, float size);
+Box layout_xarrow(const FontSet& fonts, const Node& node, float size);
 
 /// 排一个字符
 Box layout_char(const FontSet& fonts, char32_t cp, float size, int prefer) {
@@ -755,7 +761,11 @@ struct Node {
         /// \vec \hat \bar \overline \tilde \dot：children = {内容}
         Accent,
         /// \binom{n}{k}：children = {分子, 分母}
-        Binom
+        Binom,
+        /// \overbrace / \underbrace：children = {内容[, 标签]}
+        Brace,
+        /// \xrightarrow / \xleftarrow：children = {上方标签, 下方标签}
+        XArrow
     } kind{Kind::Glyph};
     enum class AccentKind { Vec, Hat, Bar, Tilde, Dot } accent{AccentKind::Vec};
     char32_t cp{0};
@@ -767,6 +777,13 @@ struct Node {
     bool empty{false};
     /// 大算符 / lim 类函数名：上下标排到正上正下（display limits）
     bool limits{false};
+    /// Brace：上花括号 / 下花括号；是否带标签
+    bool over{true};
+    bool has_label{false};
+    bool has_below{false};
+    bool reverse{false};
+    /// 多行环境每行右侧的编号文本（空表示不编号；如 "(1)" / "(*)"）
+    std::vector<std::string> row_tags;
     // Matrix 环境
     std::string env;
     std::vector<Node> cells;
@@ -854,6 +871,146 @@ void reclassify_bins(std::vector<AtomClass>& classes) {
 void set_prefer(Node& node, int prefer) {
     node.prefer = prefer;
     for (Node& child : node.children) set_prefer(child, prefer);
+}
+
+// ---------------------------------------------------------------------------
+// 多行环境行尾编号：\tag{...} / \tag*{...} / \nonumber / \notag
+// ---------------------------------------------------------------------------
+
+struct RowTagInfo {
+    bool has_tag{false};
+    bool suppressed{false};
+    std::string text;
+};
+
+/// 跳过一对花括号，返回 '}' 之后的位置；inner 接收内部文本（不含外层括号）
+std::size_t skip_braced_text(const std::string& s, std::size_t open, std::string& inner) {
+    int depth = 1;
+    std::size_t i = open + 1;
+    inner.clear();
+    while (i < s.size() && depth > 0) {
+        const char c = s[i];
+        if (c == '\\') {
+            inner.push_back(c);
+            ++i;
+            if (i < s.size()) {
+                inner.push_back(s[i]);
+                ++i;
+            }
+            continue;
+        }
+        if (c == '{') {
+            ++depth;
+            if (depth > 1) inner.push_back(c);
+            ++i;
+            continue;
+        }
+        if (c == '}') {
+            --depth;
+            if (depth > 0) inner.push_back(c);
+            ++i;
+            continue;
+        }
+        inner.push_back(c);
+        ++i;
+    }
+    return i;
+}
+
+std::string trim_copy(const std::string& s) {
+    std::size_t a = 0;
+    std::size_t b = s.size();
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\n' || s[a] == '\r')) ++a;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\n' || s[b - 1] == '\r')) --b;
+    return s.substr(a, b - a);
+}
+
+/// 从单元文本顶层剥离 \tag / \tag* / \nonumber / \notag / \label，
+/// 并把编号信息汇总到 info（同行的多个单元共享同一个 info）。
+void extract_row_tag_commands(std::string& text, RowTagInfo& info) {
+    std::string out;
+    out.reserve(text.size());
+    int brace_depth = 0;
+    std::size_t i = 0;
+    auto boundary_at = [&](std::size_t p) {
+        return p >= text.size() || !std::isalpha(static_cast<unsigned char>(text[p]));
+    };
+    while (i < text.size()) {
+        const char c = text[i];
+        if (c == '\\') {
+            if (i + 1 < text.size() && !std::isalpha(static_cast<unsigned char>(text[i + 1]))) {
+                // 转义字符（\{ \} \\ 等）原样保留，不参与括号深度与命令识别
+                out.push_back(c);
+                out.push_back(text[i + 1]);
+                i += 2;
+                continue;
+            }
+            const std::string_view tail(text.data() + i + 1, text.size() - i - 1);
+            auto starts = [&](const char* cmd) {
+                const std::size_t n = std::strlen(cmd);
+                return tail.size() >= n && tail.compare(0, n, cmd) == 0 &&
+                       boundary_at(i + 1 + n);
+            };
+            if (brace_depth == 0 && starts("tag")) {
+                std::size_t j = i + 1 + 3;
+                bool starred = false;
+                if (j < text.size() && text[j] == '*') {
+                    starred = true;
+                    ++j;
+                }
+                while (j < text.size() && (text[j] == ' ' || text[j] == '\t' || text[j] == '\n' ||
+                                           text[j] == '\r')) {
+                    ++j;
+                }
+                if (j < text.size() && text[j] == '{') {
+                    std::string inner;
+                    const std::size_t end = skip_braced_text(text, j, inner);
+                    inner = trim_copy(inner);
+                    info.has_tag = true;
+                    info.suppressed = false;
+                    info.text = starred ? inner : ("(" + inner + ")");
+                    i = end;
+                    continue;
+                }
+            }
+            if (brace_depth == 0 && (starts("nonumber") || starts("notag"))) {
+                info.suppressed = true;
+                i += 1 + (starts("nonumber") ? 8 : 5);
+                continue;
+            }
+            if (brace_depth == 0 && starts("label")) {
+                std::size_t j = i + 1 + 5;
+                while (j < text.size() && (text[j] == ' ' || text[j] == '\t' || text[j] == '\n' ||
+                                           text[j] == '\r')) {
+                    ++j;
+                }
+                if (j < text.size() && text[j] == '{') {
+                    std::string ignored;
+                    i = skip_braced_text(text, j, ignored);
+                    continue;
+                }
+            }
+            out.push_back(c);
+            ++i;
+            continue;
+        }
+        if (c == '{') ++brace_depth;
+        else if (c == '}' && brace_depth > 0) --brace_depth;
+        out.push_back(c);
+        ++i;
+    }
+    text.swap(out);
+}
+
+bool env_auto_numbered(const std::string& env) {
+    return env == "aligned" || env == "align" || env == "gather" || env == "gathered" ||
+           env == "split" || env == "eqnarray" || env == "equation" || env == "multline";
+}
+
+bool env_accepts_tags(const std::string& env) {
+    return env_auto_numbered(env) || env == "align*" || env == "gather*" ||
+           env == "eqnarray*" || env == "multline*" || env == "flalign" ||
+           env == "flalign*";
 }
 
 class LatexParser {
@@ -1148,6 +1305,102 @@ private:
             node.accent = Node::AccentKind::Dot;
             node.cls = AtomClass::Ord;
             node.children.push_back(parse_script());
+            return node;
+        }
+
+        // ---- \overbrace / \underbrace / \substack / \xrightarrow ----
+        if (name == "overbrace" || name == "underbrace") {
+            node.kind = Node::Kind::Brace;
+            node.over = (name == "overbrace");
+            node.cls = AtomClass::Ord;
+            node.children.push_back(parse_script());
+            skip_space();
+            if (!eof() && ((node.over && peek() == '^') || (!node.over && peek() == '_'))) {
+                ++pos_;
+                node.children.push_back(parse_script());
+                node.has_label = true;
+            }
+            return node;
+        }
+        if (name == "substack") {
+            skip_space();
+            std::string content;
+            if (!eof() && peek() == '{') {
+                ++pos_;
+                int depth = 1;
+                while (!eof()) {
+                    const char ch = src_[pos_++];
+                    if (ch == '{') ++depth;
+                    else if (ch == '}') {
+                        if (--depth == 0) break;
+                    }
+                    if (depth > 0) content.push_back(ch);
+                }
+            }
+            // 注意：LatexParser 保存的是 const std::string&，这里必须先落到局部变量，
+            // 不能把临时拼接串直接传进去（否则 parse 时引用已悬垂，排版结果为空）。
+            const std::string wrapped = "\\begin{matrix}" + content + "\\end{matrix}";
+            LatexParser sub(wrapped);
+            Node m = sub.parse();
+            if (m.kind == Node::Kind::Matrix) m.env = "substack";
+            return m;
+        }
+        if (name == "xrightarrow" || name == "xleftarrow") {
+            node.kind = Node::Kind::XArrow;
+            node.reverse = (name == "xleftarrow");
+            node.cls = AtomClass::Rel;
+            skip_space();
+            Node below;
+            below.kind = Node::Kind::Space;
+            below.empty = true;
+            if (!eof() && peek() == '[') {
+                ++pos_;
+                std::string content;
+                int depth = 0;
+                while (!eof()) {
+                    const char ch = src_[pos_++];
+                    if (ch == '[') ++depth;
+                    else if (ch == ']') {
+                        if (depth == 0) break;
+                        --depth;
+                    }
+                    if (!(ch == ']' && depth == 0)) content.push_back(ch);
+                }
+                LatexParser sub(content);
+                below = sub.parse();
+                node.has_below = true;
+            }
+            Node above;
+            above.kind = Node::Kind::Space;
+            above.empty = true;
+            skip_space();
+            if (!eof() && peek() == '{') {
+                above = parse_script();
+                node.has_label = true;
+            } else if (!eof() && peek() != ']' && peek() != '}') {
+                above = parse_atom();
+                node.has_label = true;
+            }
+            node.children.push_back(above);
+            node.children.push_back(below);
+            return node;
+        }
+        if (name == "tag") {
+            skip_space();
+            if (!eof() && peek() == '{') {
+                ++pos_;
+                int depth = 1;
+                while (!eof()) {
+                    const char ch = src_[pos_++];
+                    if (ch == '{') ++depth;
+                    else if (ch == '}' && --depth == 0) break;
+                }
+            }
+            node.kind = Node::Kind::Space;
+            return node;
+        }
+        if (name == "nonumber" || name == "notag") {
+            node.kind = Node::Kind::Space;
             return node;
         }
 
@@ -1483,6 +1736,27 @@ private:
         node.rows = static_cast<int>(raw.size());
         node.cols = 1;
         for (const auto& r : raw) node.cols = std::max(node.cols, static_cast<int>(r.size()));
+
+        // 行尾编号：先剥离并记录 \tag / \nonumber / \notag，再排单元格
+        node.row_tags.assign(static_cast<std::size_t>(node.rows), std::string());
+        if (env_accepts_tags(env)) {
+            std::vector<RowTagInfo> info(static_cast<std::size_t>(node.rows));
+            for (int r = 0; r < node.rows; ++r) {
+                auto& cells = raw[static_cast<std::size_t>(r)];
+                for (std::string& cell : cells) extract_row_tag_commands(cell, info[static_cast<std::size_t>(r)]);
+            }
+            int next_number = 1;
+            for (int r = 0; r < node.rows; ++r) {
+                const RowTagInfo& ri = info[static_cast<std::size_t>(r)];
+                if (ri.has_tag) {
+                    node.row_tags[static_cast<std::size_t>(r)] = ri.text;
+                } else if (env_auto_numbered(env) && !ri.suppressed) {
+                    node.row_tags[static_cast<std::size_t>(r)] =
+                        "(" + std::to_string(next_number++) + ")";
+                }
+            }
+        }
+
         node.cells.reserve(static_cast<std::size_t>(node.rows) *
                            static_cast<std::size_t>(node.cols));
         for (int r = 0; r < node.rows; ++r) {
@@ -1554,6 +1828,10 @@ Box layout_node(const FontSet& fonts, const Node& node, float size) {
             return layout_accent(fonts, node, size);
         case Node::Kind::Binom:
             return layout_binom(fonts, node, size);
+        case Node::Kind::Brace:
+            return layout_brace(fonts, node, size);
+        case Node::Kind::XArrow:
+            return layout_xarrow(fonts, node, size);
     }
     return {};
 }
@@ -1826,6 +2104,10 @@ Box layout_matrix(const FontSet& fonts, const Node& node, float size) {
         return {};
     }
 
+    // \substack 用更小的字号与更紧的行距（它通常出现在上下标里）
+    const bool substack = (node.env == "substack");
+    const float cell_size = substack ? size * 0.74f : size;
+
     std::vector<Box> boxes(static_cast<std::size_t>(rows * cols));
     std::vector<float> col_w(static_cast<std::size_t>(cols), 0.0f);
     std::vector<float> row_h(static_cast<std::size_t>(rows), 0.0f);
@@ -1833,7 +2115,7 @@ Box layout_matrix(const FontSet& fonts, const Node& node, float size) {
     for (int rr = 0; rr < rows; ++rr) {
         for (int c = 0; c < cols; ++c) {
             const std::size_t idx = static_cast<std::size_t>(rr * cols + c);
-            boxes[idx] = layout_node(fonts, node.cells[idx], size);
+            boxes[idx] = layout_node(fonts, node.cells[idx], cell_size);
             const auto ci = static_cast<std::size_t>(c);
             const auto ri = static_cast<std::size_t>(rr);
             col_w[ci] = std::max(col_w[ci], boxes[idx].width);
@@ -1878,7 +2160,9 @@ Box layout_matrix(const FontSet& fonts, const Node& node, float size) {
     for (int rr = 1; rr < rows; ++rr) {
         const auto prev = static_cast<std::size_t>(rr - 1);
         const auto cur = static_cast<std::size_t>(rr);
-        y[cur] = y[prev] - std::max(row_d[prev] + row_h[cur] + 0.30f * size, 1.2f * size);
+        y[cur] = y[prev] - std::max(row_d[prev] + row_h[cur] +
+                                       (substack ? 0.16f : 0.30f) * cell_size,
+                                   (substack ? 0.82f : 1.2f) * cell_size);
     }
 
     // 列间距
@@ -1886,11 +2170,14 @@ Box layout_matrix(const FontSet& fonts, const Node& node, float size) {
     for (int c = 0; c + 1 < cols; ++c) {
         if (alternating) {
             // 一对（右对齐 | 左对齐）紧挨着，对与对之间留 \qquad
-            gap_after[static_cast<std::size_t>(c)] = (c % 2 == 0) ? 0.28f * size : 1.3f * size;
+            gap_after[static_cast<std::size_t>(c)] =
+                (c % 2 == 0) ? 0.28f * cell_size : 1.3f * cell_size;
         } else if (left_all) {
-            gap_after[static_cast<std::size_t>(c)] = 0.9f * size;
+            gap_after[static_cast<std::size_t>(c)] = 0.9f * cell_size;
+        } else if (substack) {
+            gap_after[static_cast<std::size_t>(c)] = 0.55f * cell_size;
         } else {
-            gap_after[static_cast<std::size_t>(c)] = 0.95f * size;
+            gap_after[static_cast<std::size_t>(c)] = 0.95f * cell_size;
         }
     }
 
@@ -1929,6 +2216,46 @@ Box layout_matrix(const FontSet& fonts, const Node& node, float size) {
         }
     }
 
+    // 多行公式编号：在内容右侧留出公共列，编号右对齐（\tag 也走这里）
+    if (!node.row_tags.empty()) {
+        const float tag_size = 0.88f * size;
+        std::vector<Box> tag_boxes(static_cast<std::size_t>(rows));
+        float tag_col_w = 0.0f;
+        bool any_tag = false;
+        for (int rr = 0; rr < rows; ++rr) {
+            const auto ri = static_cast<std::size_t>(rr);
+            if (ri >= node.row_tags.size() || node.row_tags[ri].empty()) continue;
+            LatexParser tp(node.row_tags[ri]);
+            tag_boxes[ri] = layout_node(fonts, tp.parse(), tag_size);
+            tag_col_w = std::max(tag_col_w, tag_boxes[ri].width);
+            any_tag = true;
+        }
+        if (any_tag) {
+            const float gap = 0.45f * size;
+            const float right_edge = content.width + gap + tag_col_w;
+            for (int rr = 0; rr < rows; ++rr) {
+                const auto ri = static_cast<std::size_t>(rr);
+                if (tag_boxes[ri].groups.empty()) continue;
+                Box& tb = tag_boxes[ri];
+                const float dx = right_edge - tb.width;
+                const float dy = y[ri];
+                const std::size_t before = content.groups.size();
+                append_shifted(content, tb, Vec2{dx, dy});
+                const std::string prefix = "tag" + std::to_string(rr) + ":";
+                for (std::size_t k = before; k < content.keys.size(); ++k) {
+                    if (k - before < tb.keys.size() && !tb.keys[k - before].empty()) {
+                        content.keys[k] = prefix + tb.keys[k - before];
+                    } else {
+                        content.keys[k] = prefix + "g";
+                    }
+                }
+                content.height = std::max(content.height, dy + tb.height);
+                content.depth = std::max(content.depth, -(dy - tb.depth));
+            }
+            content.width = right_edge;
+        }
+    }
+
     return wrap_delimiters(fonts, content, l, r, size);
 }
 
@@ -1956,6 +2283,170 @@ Box layout_binom(const FontSet& fonts, const Node& node, float size) {
     content.height = num_shift + num.height;
     content.depth = std::max(0.0f, -den_shift + den.depth);
     return wrap_delimiters(fonts, content, U'(', U')', size);
+}
+
+/// \overbrace{...}^{label} / \underbrace{...}_{label}
+///
+/// 花括号用矢量折线加粗绘制（不依赖字体自带的可伸长括号字形），
+/// 两端朝内容弯回、中央尖角朝外；标签排到括号外侧。
+Box layout_brace(const FontSet& fonts, const Node& node, float size) {
+    Box out;
+    if (!node.children.empty()) out = layout_node(fonts, node.children[0], size);
+
+    const float half = 0.5f * 0.05f * size;  // 线宽的一半
+    const float thick = 2.0f * half;
+    const float amp = 0.11f * size;          // 中央尖角高度
+    const float drop = 0.055f * size;        // 两端回弯深度
+    const float gap = 0.07f * size;
+    const float sgn = node.over ? 1.0f : -1.0f;
+
+    const float w = std::max(out.width, 0.35f * size);
+    // 内容比最小括号窄时居中
+    if (w > out.width) {
+        const float shift = (w - out.width) * 0.5f;
+        for (ContourGroup& g : out.groups) g = translate_group(g, Vec2{shift, 0.0f});
+    }
+
+    auto cubic = [](const Vec2& p0, const Vec2& p1, const Vec2& p2, const Vec2& p3,
+                    float t) {
+        const float u = 1.0f - t;
+        const float a = u * u * u;
+        const float b = 3.0f * u * u * t;
+        const float c = 3.0f * u * t * t;
+        const float d = t * t * t;
+        return Vec2{a * p0.x + b * p1.x + c * p2.x + d * p3.x,
+                    a * p0.y + b * p1.y + c * p2.y + d * p3.y};
+    };
+
+    // 中心线：左端回弯 → 水平段 → 中央尖角 → 镜像右半
+    std::vector<Vec2> line;
+    auto add_cubic = [&](const Vec2& p0, const Vec2& p1, const Vec2& p2, const Vec2& p3,
+                         int n, bool skip_first) {
+        for (int i = skip_first ? 1 : 0; i <= n; ++i) {
+            const Vec2 p = cubic(p0, p1, p2, p3, static_cast<float>(i) / static_cast<float>(n));
+            line.push_back(Vec2{p.x, sgn * p.y});
+        }
+    };
+    add_cubic(Vec2{0.0f, -drop}, Vec2{0.0f, 0.0f}, Vec2{0.06f * w, 0.0f}, Vec2{0.18f * w, 0.0f},
+              8, false);
+    add_cubic(Vec2{0.18f * w, 0.0f}, Vec2{0.26f * w, 0.0f}, Vec2{0.34f * w, 0.0f},
+              Vec2{0.36f * w, 0.0f}, 3, true);
+    add_cubic(Vec2{0.36f * w, 0.0f}, Vec2{0.45f * w, 0.0f}, Vec2{0.47f * w, amp},
+              Vec2{0.5f * w, amp}, 12, true);
+    const std::size_t left_count = line.size();
+    for (std::size_t i = left_count - 1; i-- > 0;) {
+        line.push_back(Vec2{w - line[i].x, line[i].y});
+    }
+
+    const float base_y = node.over ? (out.height + gap + drop)
+                                   : -(out.depth + gap + drop);
+    const std::string prefix = node.over ? "brace:over:seg:" : "brace:under:seg:";
+    for (std::size_t i = 1; i < line.size(); ++i) {
+        const Vec2 a{line[i - 1].x, base_y + line[i - 1].y};
+        const Vec2 b{line[i].x, base_y + line[i].y};
+        ContourGroup seg = make_segment(a, b, thick);
+        if (!seg.empty()) push_group(out, std::move(seg), prefix + std::to_string(i));
+    }
+    out.width = w;
+    const float local_top = node.over ? (amp + half) : (drop + half);
+    const float local_bottom = node.over ? (-drop - half) : (-amp - half);
+    out.height = std::max(out.height, base_y + local_top);
+    out.depth = std::max(out.depth, -(base_y + local_bottom));
+
+    if (node.has_label && node.children.size() > 1) {
+        const float label_size = 0.7f * size;
+        Box label = layout_node(fonts, node.children[1], label_size);
+        if (!label.groups.empty()) {
+            const float lx = (w - label.width) * 0.5f;
+            const float gap2 = 0.05f * size;
+            const float cusp_y = base_y + sgn * (amp + half);
+            const float ly = node.over ? (cusp_y + gap2 + label.depth)
+                                       : (cusp_y - gap2 - label.height);
+            const std::size_t before = out.groups.size();
+            append_shifted(out, label, Vec2{lx, ly});
+            const std::string lprefix = node.over ? "brace:label:over:" : "brace:label:under:";
+            for (std::size_t k = before; k < out.keys.size(); ++k) {
+                const std::size_t j = k - before;
+                out.keys[k] = lprefix + (j < label.keys.size() && !label.keys[j].empty()
+                                              ? label.keys[j]
+                                              : std::string("g"));
+            }
+            out.height = std::max(out.height, ly + label.height);
+            out.depth = std::max(out.depth, -(ly - label.depth));
+        }
+    }
+    return out;
+}
+
+/// \xrightarrow[below]{above} / \xleftarrow[below]{above}
+Box layout_xarrow(const FontSet& fonts, const Node& node, float size) {
+    Box above;
+    Box below;
+    const bool has_above = node.has_label && node.children.size() > 0 && !node.children[0].empty;
+    const bool has_below = node.has_below && node.children.size() > 1 && !node.children[1].empty;
+    const float label_size = 0.68f * size;
+    if (has_above) above = layout_node(fonts, node.children[0], label_size);
+    if (has_below) below = layout_node(fonts, node.children[1], label_size);
+
+    float w = std::max(0.85f * size, 0.55f * size);
+    if (has_above) w = std::max(w, above.width + 0.30f * size);
+    if (has_below) w = std::max(w, below.width + 0.30f * size);
+
+    const float yc = 0.30f * size;
+    const float thick = 0.055f * size;
+    const float head_half = 0.095f * size;
+    const float head_len = std::min(0.18f * size, w * 0.35f);
+    const float x_head = w - head_len;
+
+    Vec2 pts[7] = {
+        Vec2{0.0f, yc + thick * 0.5f},
+        Vec2{x_head, yc + thick * 0.5f},
+        Vec2{x_head, yc + head_half},
+        Vec2{w, yc},
+        Vec2{x_head, yc - head_half},
+        Vec2{x_head, yc - thick * 0.5f},
+        Vec2{0.0f, yc - thick * 0.5f},
+    };
+    if (node.reverse) {
+        for (Vec2& p : pts) p.x = w - p.x;
+    }
+    ContourGroup body;
+    body.push_back(std::vector<Vec2>(std::begin(pts), std::end(pts)));
+
+    Box out;
+    push_group(out, std::move(body), "xarrow:body");
+    out.width = w;
+    out.height = std::max(0.0f, yc + head_half);
+    out.depth = std::max(0.0f, -(yc - head_half));
+
+    const float gap = 0.06f * size;
+    if (has_above && !above.groups.empty()) {
+        const float ly = yc + head_half + gap + above.depth;
+        const float lx = (w - above.width) * 0.5f;
+        const std::size_t before = out.groups.size();
+        append_shifted(out, above, Vec2{lx, ly});
+        for (std::size_t k = before; k < out.keys.size(); ++k) {
+            const std::size_t j = k - before;
+            out.keys[k] = "xarrow:above:" +
+                          (j < above.keys.size() && !above.keys[j].empty() ? above.keys[j]
+                                                                            : std::string("g"));
+        }
+        out.height = std::max(out.height, ly + above.height);
+    }
+    if (has_below && !below.groups.empty()) {
+        const float ly = yc - head_half - gap - below.height;
+        const float lx = (w - below.width) * 0.5f;
+        const std::size_t before = out.groups.size();
+        append_shifted(out, below, Vec2{lx, ly});
+        for (std::size_t k = before; k < out.keys.size(); ++k) {
+            const std::size_t j = k - before;
+            out.keys[k] = "xarrow:below:" +
+                          (j < below.keys.size() && !below.keys[j].empty() ? below.keys[j]
+                                                                            : std::string("g"));
+        }
+        out.depth = std::max(out.depth, -(ly - below.depth));
+    }
+    return out;
 }
 
 /// 重音：\vec \hat \bar \overline \tilde \dot
@@ -2223,6 +2714,154 @@ std::shared_ptr<FontSet> FontSet::load_default() {
 }
 
 // ---------------------------------------------------------------------------
+// 文字 shaping：基础双向排序 + 阿拉伯文连接形 + 拉丁连字
+// ---------------------------------------------------------------------------
+namespace {
+
+struct ArabicFormInfo {
+    char32_t cp;
+    char32_t iso;
+    char32_t fin;
+    char32_t ini;
+    char32_t med;
+    int join;  ///< 0 不连写，1 只与前一个字母连（右连），2 双向连写
+};
+
+const std::vector<ArabicFormInfo>& arabic_forms() {
+    static const std::vector<ArabicFormInfo> table = {
+        {0x0622, 0xFE81, 0xFE82, 0, 0, 1},        // ALEF WITH MADDA
+        {0x0623, 0xFE83, 0xFE84, 0, 0, 1},        // ALEF WITH HAMZA ABOVE
+        {0x0624, 0xFE85, 0xFE86, 0, 0, 1},        // WAW WITH HAMZA
+        {0x0625, 0xFE87, 0xFE88, 0, 0, 1},        // ALEF WITH HAMZA BELOW
+        {0x0626, 0xFE89, 0xFE8A, 0xFE8B, 0xFE8C, 2},  // YEH WITH HAMZA
+        {0x0627, 0xFE8D, 0xFE8E, 0, 0, 1},        // ALEF
+        {0x0628, 0xFE8F, 0xFE90, 0xFE91, 0xFE92, 2},  // BEH
+        {0x0629, 0xFE93, 0xFE94, 0, 0, 1},        // TEH MARBUTA
+        {0x062A, 0xFE95, 0xFE96, 0xFE97, 0xFE98, 2},  // TEH
+        {0x062B, 0xFE99, 0xFE9A, 0xFE9B, 0xFE9C, 2},  // THEH
+        {0x062C, 0xFE9D, 0xFE9E, 0xFE9F, 0xFEA0, 2},  // JEEM
+        {0x062D, 0xFEA1, 0xFEA2, 0xFEA3, 0xFEA4, 2},  // HAH
+        {0x062E, 0xFEA5, 0xFEA6, 0xFEA7, 0xFEA8, 2},  // KHAH
+        {0x062F, 0xFEA9, 0xFEAA, 0, 0, 1},        // DAL
+        {0x0630, 0xFEAB, 0xFEAC, 0, 0, 1},        // THAL
+        {0x0631, 0xFEAD, 0xFEAE, 0, 0, 1},        // REH
+        {0x0632, 0xFEAF, 0xFEB0, 0, 0, 1},        // ZAIN
+        {0x0633, 0xFEB1, 0xFEB2, 0xFEB3, 0xFEB4, 2},  // SEEN
+        {0x0634, 0xFEB5, 0xFEB6, 0xFEB7, 0xFEB8, 2},  // SHEEN
+        {0x0635, 0xFEB9, 0xFEBA, 0xFEBB, 0xFEBC, 2},  // SAD
+        {0x0636, 0xFEBD, 0xFEBE, 0xFEBF, 0xFEC0, 2},  // DAD
+        {0x0637, 0xFEC1, 0xFEC2, 0xFEC3, 0xFEC4, 2},  // TAH
+        {0x0638, 0xFEC5, 0xFEC6, 0xFEC7, 0xFEC8, 2},  // ZAH
+        {0x0639, 0xFEC9, 0xFECA, 0xFECB, 0xFECC, 2},  // AIN
+        {0x063A, 0xFECD, 0xFECE, 0xFECF, 0xFED0, 2},  // GHAIN
+        {0x0641, 0xFED1, 0xFED2, 0xFED3, 0xFED4, 2},  // FEH
+        {0x0642, 0xFED5, 0xFED6, 0xFED7, 0xFED8, 2},  // QAF
+        {0x0643, 0xFED9, 0xFEDA, 0xFEDB, 0xFEDC, 2},  // KAF
+        {0x0644, 0xFEDD, 0xFEDE, 0xFEDF, 0xFEE0, 2},  // LAM
+        {0x0645, 0xFEE1, 0xFEE2, 0xFEE3, 0xFEE4, 2},  // MEEM
+        {0x0646, 0xFEE5, 0xFEE6, 0xFEE7, 0xFEE8, 2},  // NOON
+        {0x0647, 0xFEE9, 0xFEEA, 0xFEEB, 0xFEEC, 2},  // HEH
+        {0x0648, 0xFEED, 0xFEEE, 0, 0, 1},        // WAW
+        {0x0649, 0xFEEF, 0xFEF0, 0, 0, 1},        // ALEF MAKSURA
+        {0x064A, 0xFEF1, 0xFEF2, 0xFEF3, 0xFEF4, 2},  // YEH
+        // 波斯 / 乌尔都常用扩展字母
+        {0x067E, 0xFB56, 0xFB57, 0xFB58, 0xFB59, 2},  // PEH
+        {0x0686, 0xFB7A, 0xFB7B, 0xFB7C, 0xFB7D, 2},  // TCHEH
+        {0x0698, 0xFB8A, 0xFB8B, 0, 0, 1},        // JEH
+        {0x06A9, 0xFB8E, 0xFB8F, 0xFB90, 0xFB91, 2},  // KEHEH
+        {0x06AF, 0xFB92, 0xFB93, 0xFB94, 0xFB95, 2},  // GAF
+        {0x06CC, 0xFBFC, 0xFBFD, 0xFBFE, 0xFBFF, 2},  // FARSI YEH
+    };
+    return table;
+}
+
+const ArabicFormInfo* find_arabic_form(char32_t cp) {
+    static std::map<char32_t, const ArabicFormInfo*> lookup = [] {
+        std::map<char32_t, const ArabicFormInfo*> m;
+        for (const ArabicFormInfo& info : arabic_forms()) m[info.cp] = &info;
+        return m;
+    }();
+    const auto it = lookup.find(cp);
+    return it == lookup.end() ? nullptr : it->second;
+}
+
+int arabic_join_type(char32_t cp) {
+    const ArabicFormInfo* info = find_arabic_form(cp);
+    return info ? info->join : 0;
+}
+
+bool is_bidi_neutral(char32_t cp) {
+    if (cp == U' ' || cp == U'\t' || cp == U'\n' || cp == U'\r') return true;
+    if (cp < 0x80) return !std::isalnum(static_cast<unsigned char>(cp));
+    // 常见标点 / 空白 / 数学分隔符当作中性；其余非 RTL 字符按 LTR 处理
+    if (cp >= 0x2000 && cp <= 0x206F) return true;
+    if (cp >= 0x3000 && cp <= 0x303F) return true;
+    if (cp == 0x00A0 || cp == 0x00B7) return true;
+    return false;
+}
+
+}  // namespace
+
+bool is_rtl_codepoint(char32_t cp) {
+    return (cp >= 0x0590 && cp <= 0x05FF) ||   // Hebrew
+           (cp >= 0x0600 && cp <= 0x06FF) ||   // Arabic
+           (cp >= 0x0700 && cp <= 0x074F) ||   // Syriac
+           (cp >= 0x0750 && cp <= 0x077F) ||   // Arabic Supplement
+           (cp >= 0x0780 && cp <= 0x07BF) ||   // Thaana
+           (cp >= 0x07C0 && cp <= 0x08FF) ||   // NKo / Samaritan / Arabic Ext
+           (cp >= 0xFB1D && cp <= 0xFDFF) ||   // Hebrew/Arabic presentation A
+           (cp >= 0xFE70 && cp <= 0xFEFF);     // Arabic presentation B
+}
+
+std::vector<char32_t> bidi_reorder_codepoints(const std::vector<char32_t>& logical) {
+    if (logical.empty()) return {};
+
+    // 基础段落方向：第一个强方向字符
+    bool base_rtl = false;
+    for (char32_t cp : logical) {
+        if (is_rtl_codepoint(cp)) {
+            base_rtl = true;
+            break;
+        }
+        if (!is_bidi_neutral(cp)) {
+            base_rtl = false;
+            break;
+        }
+    }
+
+    struct Run {
+        bool rtl{false};
+        std::vector<char32_t> chars;
+    };
+    std::vector<Run> runs;
+    for (char32_t cp : logical) {
+        bool is_neutral = is_bidi_neutral(cp);
+        bool rtl = is_neutral ? (runs.empty() ? base_rtl : runs.back().rtl)
+                              : is_rtl_codepoint(cp);
+        if (runs.empty() || runs.back().rtl != rtl) runs.push_back(Run{rtl, {}});
+        runs.back().chars.push_back(cp);
+    }
+    if (base_rtl) std::reverse(runs.begin(), runs.end());
+    for (Run& run : runs) {
+        if (run.rtl) std::reverse(run.chars.begin(), run.chars.end());
+    }
+    std::vector<char32_t> out;
+    out.reserve(logical.size());
+    for (const Run& run : runs) out.insert(out.end(), run.chars.begin(), run.chars.end());
+    return out;
+}
+
+char32_t arabic_presentation_form(char32_t cp, bool connect_prev, bool connect_next) {
+    const ArabicFormInfo* info = find_arabic_form(cp);
+    if (!info || info->join == 0) return 0;
+    if (info->join == 1) return connect_prev ? info->fin : info->iso;
+    if (connect_prev && connect_next) return info->med ? info->med : 0;
+    if (connect_prev) return info->fin ? info->fin : 0;
+    if (connect_next) return info->ini ? info->ini : 0;
+    return info->iso ? info->iso : 0;
+}
+
+// ---------------------------------------------------------------------------
 // Text
 // ---------------------------------------------------------------------------
 
@@ -2251,8 +2890,56 @@ void Text::rebuild() {
         base = fonts_->typewriter();
     }
 
+    // ---- shaping（逻辑序）：阿拉伯文连接形 → 拉丁连字 → 基础双向重排 ----
+    const std::vector<char32_t> logical = utf8_decode(content_);
+    std::vector<char32_t> shaped = logical;
+    for (std::size_t i = 0; i < logical.size(); ++i) {
+        const char32_t cp = logical[i];
+        if (arabic_join_type(cp) == 0) continue;
+        const bool connect_prev = i > 0 && arabic_join_type(logical[i - 1]) == 2;
+        const bool connect_next =
+            i + 1 < logical.size() && arabic_join_type(logical[i + 1]) != 0;
+        const char32_t form = arabic_presentation_form(cp, connect_prev, connect_next);
+        if (form != 0 && find_glyph(*fonts_, form, 0) != nullptr) shaped[i] = form;
+    }
+
+    // 拉丁连字：只有字体里真的有对应连字字形（如 U+FB01）才替换
+    std::vector<char32_t> ligated;
+    ligated.reserve(shaped.size());
+    for (std::size_t i = 0; i < shaped.size();) {
+        char32_t lig = 0;
+        std::size_t consume = 1;
+        auto has_lig = [&](char32_t cp) {
+            const GlyphOutline* fg = find_glyph(*fonts_, cp, 0);
+            return fg && !fg->contours.empty();
+        };
+        if (shaped[i] == U'f') {
+            if (i + 2 < shaped.size() && shaped[i + 1] == U'f' && shaped[i + 2] == U'i' &&
+                has_lig(0xFB03)) {
+                lig = 0xFB03;
+                consume = 3;
+            } else if (i + 2 < shaped.size() && shaped[i + 1] == U'f' &&
+                       shaped[i + 2] == U'l' && has_lig(0xFB04)) {
+                lig = 0xFB04;
+                consume = 3;
+            } else if (i + 1 < shaped.size() && shaped[i + 1] == U'f' && has_lig(0xFB00)) {
+                lig = 0xFB00;
+                consume = 2;
+            } else if (i + 1 < shaped.size() && shaped[i + 1] == U'i' && has_lig(0xFB01)) {
+                lig = 0xFB01;
+                consume = 2;
+            } else if (i + 1 < shaped.size() && shaped[i + 1] == U'l' && has_lig(0xFB02)) {
+                lig = 0xFB02;
+                consume = 2;
+            }
+        }
+        ligated.push_back(lig ? lig : shaped[i]);
+        i += consume;
+    }
+    const std::vector<char32_t> visual = bidi_reorder_codepoints(ligated);
+
     float x = 0.0f;
-    for (char32_t cp : utf8_decode(content_)) {
+    for (char32_t cp : visual) {
         // 字形取所选字体族；缺字（例如中文、数字之于 MathItalic）退回主字体/回退字体
         const GlyphOutline* g = base ? base->glyph(cp) : nullptr;
         if (!g) {

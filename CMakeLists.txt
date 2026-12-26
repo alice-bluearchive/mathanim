@@ -22,6 +22,7 @@ endif()
 
 option(MATHANIM_BUILD_EXAMPLES "Build example programs" ON)
 option(MATHANIM_BUILD_TESTS "Build unit tests" ON)
+option(MATHANIM_ENABLE_SDL2 "Enable SDL2 real-time preview window (optional third-party)" OFF)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -42,6 +43,13 @@ set(MATHANIM_SOURCES
     src/text.cpp
     src/value.cpp
     src/table.cpp
+    src/bezier.cpp
+    src/audio.cpp
+    src/image.cpp
+    src/svg.cpp
+    src/gif.cpp
+    src/preview.cpp
+    src/capi.cpp
     src/paths.hpp
 )
 
@@ -68,6 +76,11 @@ set(MATHANIM_PUBLIC_HEADERS
     include/mathanim/value.hpp
     include/mathanim/table.hpp
     include/mathanim/config.hpp
+    include/mathanim/bezier.hpp
+    include/mathanim/audio.hpp
+    include/mathanim/image.hpp
+    include/mathanim/gif.hpp
+    include/mathanim/capi.h
 )
 
 # 版本号（阶段 4 副任务：语义化版本）
@@ -118,6 +131,26 @@ target_compile_definitions(mathanim_shared
 add_library(mathanim::mathanim ALIAS mathanim_static)
 add_library(mathanim::mathanim_static ALIAS mathanim_static)
 add_library(mathanim::mathanim_shared ALIAS mathanim_shared)
+
+# ---------------------------------------------------------------------------
+# 可选 SDL2 实时预览（默认 OFF，保持零第三方依赖；开启后 Scene::render_preview 可用）
+# ---------------------------------------------------------------------------
+if(MATHANIM_ENABLE_SDL2)
+    find_package(SDL2 QUIET)
+    if(SDL2_FOUND)
+        message(STATUS "mathanim: SDL2 preview enabled")
+        foreach(_target mathanim_static mathanim_shared)
+            target_compile_definitions(${_target} PRIVATE MATHANIM_ENABLE_SDL2=1)
+            target_include_directories(${_target} PUBLIC ${SDL2_INCLUDE_DIRS})
+            target_link_libraries(${_target} PUBLIC ${SDL2_LIBRARIES})
+        endforeach()
+    else()
+        message(WARNING "MATHANIM_ENABLE_SDL2=ON 但未找到 SDL2，实时预览将不可用（仍可正常构建）")
+        foreach(_target mathanim_static mathanim_shared)
+            target_compile_definitions(${_target} PRIVATE MATHANIM_ENABLE_SDL2=0)
+        endforeach()
+    endif()
+endif()
 
 # ---------------------------------------------------------------------------
 # 字体资源
@@ -218,6 +251,9 @@ if(MATHANIM_BUILD_EXAMPLES)
 
     add_executable(motion_and_zoom examples/motion_and_zoom.cpp)
     target_link_libraries(motion_and_zoom PRIVATE mathanim_static)
+
+    add_executable(new_features examples/new_features.cpp)
+    target_link_libraries(new_features PRIVATE mathanim_static)
 endif()
 
 if(MATHANIM_BUILD_TESTS)
@@ -242,6 +278,10 @@ if(MATHANIM_BUILD_TESTS)
     add_executable(test_extensions tests/test_extensions.cpp)
     target_link_libraries(test_extensions PRIVATE mathanim_static)
     add_test(NAME mathanim_extensions COMMAND test_extensions)
+
+    add_executable(test_new_features tests/test_new_features.cpp)
+    target_link_libraries(test_new_features PRIVATE mathanim_static)
+    add_test(NAME mathanim_new_features COMMAND test_new_features)
 
     # 与 fontTools 交叉校验 TrueType 解析器（需要 tools/gen_ttf_reference.py 生成的
     # 参考 JSON，因此不是 ctest 的一部分，手动跑）
@@ -315,6 +355,23 @@ if(WIN32)
     set(CPACK_WIX_UPGRADE_GUID "FE3B4F39-4FEE-4414-B8C2-4C2EC53C3061")
     set(CPACK_WIX_ARCHITECTURE "x64")
     set(CPACK_WIX_INSTALL_SCOPE "perMachine")
+elseif(APPLE)
+    # macOS：.dmg（DragNDrop）+ 可选 .pkg（productbuild）
+    #   cpack -G DragNDrop --config build/CPackConfig.cmake -B dist
+    #   cpack -G productbuild --config build/CPackConfig.cmake -B dist
+    set(CPACK_GENERATOR "DragNDrop")
+    set(CPACK_PACKAGE_NAME "mathanim")
+    set(CPACK_PACKAGE_VENDOR "alice-bluearchive")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Zero-dependency C++ math animation library")
+    set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+    set(CPACK_PACKAGE_CONTACT "alice-bluearchive <advernture_Alice@outlook.com>")
+    set(CPACK_PACKAGE_FILE_NAME "mathanim-${PROJECT_VERSION}-macos")
+    set(CPACK_DMG_VOLUME_NAME "mathanim")
+    set(CPACK_DMG_FORMAT "UDZO")
+    set(CPACK_PACKAGE_INSTALL_DIRECTORY "mathanim")
+    # productbuild（.pkg）需要的标识符；用 -G productbuild 时生效
+    set(CPACK_PRODUCTBUILD_IDENTIFIER "org.mathanim.pkg")
+    set(CPACK_PRODUCTBUILD_BACKGROUND "" )
 elseif(UNIX AND NOT APPLE)
     # Linux：.tar.gz（免安装解压即用）+ .deb（Debian/Ubuntu 包）
     #   cpack -G "TGZ;DEB" --config build/CPackConfig.cmake -B dist

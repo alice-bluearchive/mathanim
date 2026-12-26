@@ -293,6 +293,26 @@ MATHANIM_API std::vector<ContourGroup> morph_groups_matched(
     const std::vector<ContourGroup>& to, const std::vector<std::string>& to_keys, float alpha,
     std::vector<std::string>* out_keys = nullptr);
 
+// ---------------------------------------------------------------------------
+// 文字 shaping（RTL 重排 / 阿拉伯文连接形）
+//
+// Text::rebuild 内部会调用这些工具；也公开出来方便测试与自定义排版。
+// ---------------------------------------------------------------------------
+
+/// 是否属于 RTL 文字（希伯来 / 阿拉伯 / 叙利亚 / 塔纳 / 阿拉伯呈现形）
+MATHANIM_API bool is_rtl_codepoint(char32_t cp);
+
+/// 基础双向算法：把逻辑顺序码位转成视觉顺序（RTL 段内部反转；整段以首个强方向
+/// 字符为准，RTL 段落按 run 逆序；数字 / 拉丁字母保持内部 LTR）。
+MATHANIM_API std::vector<char32_t> bidi_reorder_codepoints(
+    const std::vector<char32_t>& logical);
+
+/// 阿拉伯字母是否参与连写，以及取哪种呈现形（U+FE70..U+FEFF）。
+/// connect_prev 表示与前一个字母相连（右侧），connect_next 表示与后一个字母相连（左侧）。
+/// 非阿拉伯连写字母返回 0；字母没有对应形时也返回 0（调用方回退到原码位）。
+MATHANIM_API char32_t arabic_presentation_form(char32_t cp, bool connect_prev,
+                                                bool connect_next);
+
 /// 便捷工厂
 MATHANIM_API MobjectHandle make_text(std::string content, float font_size = 1.0f,
                                      std::shared_ptr<FontSet> fonts = nullptr);

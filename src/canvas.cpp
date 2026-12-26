@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "mathanim/png.hpp"
+#include "mathanim/image.hpp"
 
 namespace mathanim {
 
@@ -20,6 +21,7 @@ Canvas::Canvas(int width, int height, const Color& background)
 }
 
 void Canvas::clear(const Color& background) {
+    transparent_ = background.a < 0.999f;
     const auto r = static_cast<std::uint8_t>(std::clamp(background.r, 0.0f, 1.0f) * 255.0f);
     const auto g = static_cast<std::uint8_t>(std::clamp(background.g, 0.0f, 1.0f) * 255.0f);
     const auto b = static_cast<std::uint8_t>(std::clamp(background.b, 0.0f, 1.0f) * 255.0f);
@@ -308,14 +310,23 @@ void Canvas::composite(const float* coverage, const Color& color, int x0, int y0
             if (c <= 0.001f) continue;
             const float a = std::min(1.0f, c) * alpha_scale;
             const std::size_t idx = (static_cast<std::size_t>(y) * width_ + x) * 4;
+            const float da = static_cast<float>(pixels_[idx + 3]) / 255.0f;
+            const float out_a = a + da * (1.0f - a);
+            if (out_a <= 1e-6f) {
+                pixels_[idx + 0] = pixels_[idx + 1] = pixels_[idx + 2] = pixels_[idx + 3] = 0;
+                continue;
+            }
             const float inv = 1.0f - a;
-            pixels_[idx + 0] = static_cast<std::uint8_t>(
-                std::clamp(sr * a + pixels_[idx + 0] * inv, 0.0f, 255.0f));
-            pixels_[idx + 1] = static_cast<std::uint8_t>(
-                std::clamp(sg * a + pixels_[idx + 1] * inv, 0.0f, 255.0f));
-            pixels_[idx + 2] = static_cast<std::uint8_t>(
-                std::clamp(sb * a + pixels_[idx + 2] * inv, 0.0f, 255.0f));
-            pixels_[idx + 3] = 255;
+            const float dst_w = da * inv / out_a;
+            const float src_w = a / out_a;
+            pixels_[idx + 0] = static_cast<std::uint8_t>(std::clamp(
+                sr * src_w + pixels_[idx + 0] * dst_w, 0.0f, 255.0f));
+            pixels_[idx + 1] = static_cast<std::uint8_t>(std::clamp(
+                sg * src_w + pixels_[idx + 1] * dst_w, 0.0f, 255.0f));
+            pixels_[idx + 2] = static_cast<std::uint8_t>(std::clamp(
+                sb * src_w + pixels_[idx + 2] * dst_w, 0.0f, 255.0f));
+            pixels_[idx + 3] = static_cast<std::uint8_t>(
+                std::clamp(out_a * 255.0f + 0.5f, 0.0f, 255.0f));
         }
     }
 }
@@ -413,6 +424,76 @@ void Canvas::draw_object(const Mobject& m, const Vec2& parent_pos, float parent_
         const Vec2 scaled{p.x * scale, p.y * scale};
         return Vec2{scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c} + effective_pos;
     };
+
+    // 位图对象：按逆变换逐像素双线性采样（支持缩放 / 旋转 / 子像素位置）
+    if (const auto* imgm = dynamic_cast<const ImageMobject*>(&m)) {
+        const png::PngImage& im = imgm->image();
+        if (!im.valid() || scale <= 1e-6f) return;
+        const float iw = static_cast<float>(im.width);
+        const float ih = static_cast<float>(im.height);
+        const float hw = imgm->width() * 0.5f;
+        const float hh = imgm->height() * 0.5f;
+        // 四角求像素包围盒
+        const Vec2 corners[4] = {to_world({-hw, -hh}), to_world({hw, -hh}),
+                                 to_world({hw, hh}),   to_world({-hw, hh})};
+        float minx = 1e30f, miny = 1e30f, maxx = -1e30f, maxy = -1e30f;
+        for (const Vec2& q : corners) {
+            const Vec2 px = world_to_pixel(q);
+            minx = std::min(minx, px.x);
+            maxx = std::max(maxx, px.x);
+            miny = std::min(miny, px.y);
+            maxy = std::max(maxy, px.y);
+        }
+        const int x0 = std::max(0, static_cast<int>(std::floor(minx)) - 1);
+        const int y0 = std::max(0, static_cast<int>(std::floor(miny)) - 1);
+        const int x1 = std::min(width_ - 1, static_cast<int>(std::ceil(maxx)) + 1);
+        const int y1 = std::min(height_ - 1, static_cast<int>(std::ceil(maxy)) + 1);
+        const float inv_scale = 1.0f / scale;
+        for (int py = y0; py <= y1; ++py) {
+            for (int px = x0; px <= x1; ++px) {
+                const Vec2 w = pixel_to_world(Vec2{static_cast<float>(px) + 0.5f,
+                                                   static_cast<float>(py) + 0.5f});
+                const Vec2 d = w - effective_pos;
+                const float lx = (d.x * c + d.y * s) * inv_scale;
+                const float ly = (-d.x * s + d.y * c) * inv_scale;
+                if (lx < -hw - 1e-4f || lx > hw + 1e-4f || ly < -hh - 1e-4f || ly > hh + 1e-4f)
+                    continue;
+                // 世界本地坐标 → 图像像素坐标（图像 y 向下）
+                const float u = (lx + hw) / imgm->width() * iw - 0.5f;
+                const float v = (hh - ly) / imgm->height() * ih - 0.5f;
+                const int ix0 = static_cast<int>(std::floor(u));
+                const int iy0 = static_cast<int>(std::floor(v));
+                const float fx = u - static_cast<float>(ix0);
+                const float fy = v - static_cast<float>(iy0);
+                float acc[4] = {0, 0, 0, 0};
+                for (int j = 0; j < 2; ++j) {
+                    for (int i = 0; i < 2; ++i) {
+                        const int sx = std::clamp(ix0 + i, 0, im.width - 1);
+                        const int sy = std::clamp(iy0 + j, 0, im.height - 1);
+                        const float wgt = (i ? fx : 1.0f - fx) * (j ? fy : 1.0f - fy);
+                        const std::uint8_t* sp = &im.rgba[(static_cast<std::size_t>(sy) * im.width +
+                                                           static_cast<std::size_t>(sx)) * 4];
+                        for (int k = 0; k < 4; ++k) acc[k] += sp[k] * wgt;
+                    }
+                }
+                const float sa = (acc[3] / 255.0f) * opacity;
+                if (sa <= 0.001f) continue;
+                const std::size_t di = (static_cast<std::size_t>(py) * width_ + px) * 4;
+                const float da = static_cast<float>(pixels_[di + 3]) / 255.0f;
+                const float out_a = sa + da * (1.0f - sa);
+                if (out_a <= 1e-6f) continue;
+                const float src_w = sa / out_a;
+                const float dst_w = da * (1.0f - sa) / out_a;
+                for (int k = 0; k < 3; ++k) {
+                    pixels_[di + k] = static_cast<std::uint8_t>(std::clamp(
+                        acc[k] * opacity * src_w + pixels_[di + k] * dst_w, 0.0f, 255.0f));
+                }
+                pixels_[di + 3] = static_cast<std::uint8_t>(
+                    std::clamp(out_a * 255.0f + 0.5f, 0.0f, 255.0f));
+            }
+        }
+        return;
+    }
 
     std::vector<Vec2> pts;
     pts.reserve(m.points().size());
@@ -526,13 +607,19 @@ void Canvas::stroke_rect_px(int x0, int y0, int x1, int y1, float thickness,
         for (int y = ry0; y <= ry1; ++y) {
             for (int x = rx0; x <= rx1; ++x) {
                 const std::size_t idx = (static_cast<std::size_t>(y) * width_ + x) * 4;
+                const float da = static_cast<float>(pixels_[idx + 3]) / 255.0f;
+                const float out_a = a + da * inv;
+                if (out_a <= 1e-6f) continue;
+                const float sw = a / out_a;
+                const float dw = da * inv / out_a;
                 pixels_[idx + 0] = static_cast<std::uint8_t>(
-                    std::clamp(cr * a + pixels_[idx + 0] * inv, 0.0f, 255.0f));
+                    std::clamp(cr * sw + pixels_[idx + 0] * dw, 0.0f, 255.0f));
                 pixels_[idx + 1] = static_cast<std::uint8_t>(
-                    std::clamp(cg * a + pixels_[idx + 1] * inv, 0.0f, 255.0f));
+                    std::clamp(cg * sw + pixels_[idx + 1] * dw, 0.0f, 255.0f));
                 pixels_[idx + 2] = static_cast<std::uint8_t>(
-                    std::clamp(cb * a + pixels_[idx + 2] * inv, 0.0f, 255.0f));
-                pixels_[idx + 3] = 255;
+                    std::clamp(cb * sw + pixels_[idx + 2] * dw, 0.0f, 255.0f));
+                pixels_[idx + 3] = static_cast<std::uint8_t>(
+                    std::clamp(out_a * 255.0f + 0.5f, 0.0f, 255.0f));
             }
         }
     };
@@ -543,6 +630,7 @@ void Canvas::stroke_rect_px(int x0, int y0, int x1, int y1, float thickness,
 }
 
 std::vector<std::uint8_t> Canvas::to_png_bytes() const {
+    if (transparent_) return png::encode_png_rgba(pixels_, width_, height_);
     std::vector<std::uint8_t> rgb(static_cast<std::size_t>(width_) * height_ * 3);
     for (std::size_t i = 0, j = 0; i < pixels_.size(); i += 4, j += 3) {
         rgb[j + 0] = pixels_[i + 0];
@@ -553,6 +641,7 @@ std::vector<std::uint8_t> Canvas::to_png_bytes() const {
 }
 
 std::vector<std::uint8_t> Canvas::to_idat_zlib() const {
+    if (transparent_) return png::compress_scanlines_rgba(pixels_, width_, height_);
     std::vector<std::uint8_t> rgb(static_cast<std::size_t>(width_) * height_ * 3);
     for (std::size_t i = 0, j = 0; i < pixels_.size(); i += 4, j += 3) {
         rgb[j + 0] = pixels_[i + 0];

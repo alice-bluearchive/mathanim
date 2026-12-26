@@ -1,0 +1,68 @@
+# mathanim Python / Jupyter 绑定
+
+零第三方依赖的 C ABI（`include/mathanim/capi.h`）+ `ctypes` 封装。
+先构建 C++ 共享库（`mathanim.dll` / `libmathanim.so` / `libmathanim.dylib`）：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+pip install .                 # 或 PYTHONPATH=python 直接使用
+```
+
+Python 会自动在 `build/`、包目录、`MATHANIM_LIB_DIR`、`MATHANIM_LIB` 中找共享库，
+并注册 `build/fonts` 作为字体目录。正式安装后如库不在默认位置，可设置：
+
+```bash
+export MATHANIM_LIB=/path/to/libmathanim.so
+```
+
+## 基本用法
+
+```python
+from mathanim import Scene, Create, FadeIn, Shift
+
+s = Scene(854, 480, 30).set_background("black")
+c = s.circle(x=-2, y=0, radius=1.0, color="blue")
+t = s.math(r"E = mc^2", x=1.5, y=0, font_size=1.2, color="yellow")
+s.play(Create(c, 1.0))
+s.play(FadeIn(t, 0.6))
+s.play(Shift(c, 1.0, 0.0, 0.8))
+s.render("out/demo.mp4")          # 需要 ffmpeg；也可导出 .apng / .gif / .png
+s.render_frame("out/frame.png", -1)  # 最后一帧 PNG
+s.close()
+```
+
+对象的构造参数：
+
+- `Scene(width=854, height=480, fps=30)`，`set_background(color)`、`set_camera(x, y, world_width)`
+- `circle(x, y, radius, color)` / `square` / `rectangle` / `dot` / `triangle`
+- `line(x1, y1, x2, y2, color, stroke_width)` / `arrow(...)`
+- `text(content, x, y, font_size, color)` / `math(latex, x, y, font_size, color)`
+- 动画：`Create` / `Write` / `FadeIn` / `FadeOut` / `GrowFromCenter` /
+  `Shift(obj, dx, dy, duration)` / `Rotate(obj, degrees, duration)` / `Scale(obj, factor, duration)`
+- 音频：`s.add_sine_wave(freq, start_time, duration, volume)`，`s.render_audio("out/a.wav")`
+- 颜色：命名颜色（`red`/`blue`/`yellow`…）、`#RRGGBB`、`#RRGGBBAA`、`(r,g,b)` 或 `(r,g,b,a)`（0–1）
+
+## Jupyter `%%manim` magic
+
+```python
+%load_ext mathanim.magic
+```
+
+```python
+%%manim -ql -s
+s = Scene()
+c = s.circle(color="blue")
+s.play(Create(c, 1.0))
+```
+
+- `-ql/-qm/-qh/-qk`：画质预设（854×480@15 / 1280×720@30 / 1920×1080@60 / 3840×2160@60）
+- `-s`：保存并显示最后一帧 PNG（默认 `media/images/manim_cell.png`）
+- `-o path`：指定输出路径（视频按扩展名，`-s` 时为图片）
+- `--format png`：强制最后一帧 PNG
+
+不带 `-s/-o` 时默认渲染 `media/videos/manim_cell.mp4`；环境没有 ffmpeg 时自动退化为
+最后一帧 PNG 并在 notebook 中显示。
+
+> 说明：`Scene.play(a, b)` 目前按顺序调用 C API 逐个加入时间轴（不是并行）；
+> 如需并行或更复杂的组合动画，可直接使用 C++ API 或通过 C ABI 扩展。

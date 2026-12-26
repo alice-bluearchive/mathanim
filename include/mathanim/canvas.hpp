@@ -59,6 +59,8 @@ public:
 
     /// 像素数据（RGBA8，长度 = w*h*4）
     const std::vector<std::uint8_t>& pixels() const { return pixels_; }
+    /// 画布是否带透明通道（背景 alpha < 1）；导出 PNG/APNG 时自动用 RGBA 编码
+    bool transparent() const { return transparent_; }
 
 private:
     void rasterize(const std::vector<Vec2>& pixel_pts, float* coverage, bool additive) const;
@@ -80,6 +82,7 @@ private:
     Vec2 center_{0.0f, 0.0f};
     float world_width_{14.0f};
     float px_per_unit_{91.4f};
+    bool transparent_{false};
 };
 
 }  // namespace mathanim

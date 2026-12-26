@@ -549,4 +549,157 @@ MobjectHandle make_bar_chart(std::vector<float> values, float bar_width, float g
                                                     max_height));
 }
 
+// ---------------------------------------------------------------------------
+// StreamLines
+// ---------------------------------------------------------------------------
+StreamLines::StreamLines(const Axes& axes, std::function<Vec2(double, double)> field,
+                         int x_seeds, int y_seeds, double max_steps, double step_size,
+                         const Color& color, float width, bool color_by_magnitude,
+                         const Color& color_high)
+    : axes_(axes),
+      field_(std::move(field)),
+      x_seeds_(std::max(1, x_seeds)),
+      y_seeds_(std::max(1, y_seeds)),
+      max_steps_(std::max(1.0, max_steps)),
+      step_size_(step_size > 1e-4 ? step_size : 0.045),
+      color_(color),
+      width_(width > 0.0f ? width : 0.025f),
+      color_by_magnitude_(color_by_magnitude),
+      color_high_(color_high) {
+    rebuild();
+}
+
+void StreamLines::rebuild() {
+    children_.clear();
+    if (!field_) return;
+    const double x0 = axes_.x_min(), x1 = axes_.x_max();
+    const double y0 = axes_.y_min(), y1 = axes_.y_max();
+    if (!(x1 > x0) || !(y1 > y0)) return;
+    const double margin = 0.04 * std::max(x1 - x0, y1 - y0);
+    auto inside = [&](const Vec2& p) {
+        return p.x >= x0 - margin && p.x <= x1 + margin && p.y >= y0 - margin &&
+               p.y <= y1 + margin;
+    };
+    auto field_at = [&](const Vec2& p) -> Vec2 {
+        Vec2 v = field_(p.x, p.y);
+        if (!std::isfinite(v.x) || !std::isfinite(v.y)) return Vec2{0.0f, 0.0f};
+        return v;
+    };
+    auto unit = [&](const Vec2& p) -> Vec2 {
+        const Vec2 v = field_at(p);
+        const float len = v.length();
+        if (!(len > 1e-7f)) return Vec2{0.0f, 0.0f};
+        return v / len;
+    };
+    auto rk4_step = [&](const Vec2& p, float h) -> Vec2 {
+        const Vec2 k1 = unit(p);
+        const Vec2 k2 = unit(p + k1 * (h * 0.5f));
+        const Vec2 k3 = unit(p + k2 * (h * 0.5f));
+        const Vec2 k4 = unit(p + k3 * h);
+        Vec2 sum = k1 + k2 * 2.0f + k3 * 2.0f + k4;
+        const float len = sum.length();
+        if (!(len > 1e-7f)) return p;
+        return p + (sum / len) * h;
+    };
+
+    const double sx = (x1 - x0) / static_cast<double>(x_seeds_ + 1);
+    const double sy = (y1 - y0) / static_cast<double>(y_seeds_ + 1);
+    const float h = static_cast<float>(step_size_);
+
+    for (int iy = 0; iy < y_seeds_; ++iy) {
+        for (int ix = 0; ix < x_seeds_; ++ix) {
+            const Vec2 seed{static_cast<float>(x0 + sx * (ix + 1)),
+                            static_cast<float>(y0 + sy * (iy + 1))};
+            if (unit(seed).length() < 0.5f) continue;  // 零向量 / 奇异点不撒线
+
+            std::vector<Vec2> math_pts;
+            // 正向积分
+            std::vector<Vec2> fwd;
+            Vec2 p = seed;
+            for (int k = 0; k < static_cast<int>(max_steps_); ++k) {
+                const Vec2 q = rk4_step(p, h);
+                if (!std::isfinite(q.x) || !std::isfinite(q.y)) break;
+                if ((q - p).length() < h * 0.15f) break;  // 停滞
+                if (!inside(q)) break;
+                fwd.push_back(q);
+                p = q;
+            }
+            // 反向积分
+            std::vector<Vec2> bwd;
+            p = seed;
+            for (int k = 0; k < static_cast<int>(max_steps_); ++k) {
+                const Vec2 q = rk4_step(p, -h);
+                if (!std::isfinite(q.x) || !std::isfinite(q.y)) break;
+                if ((q - p).length() < h * 0.15f) break;
+                if (!inside(q)) break;
+                bwd.push_back(q);
+                p = q;
+            }
+            if (fwd.size() + bwd.size() < 2) continue;
+            math_pts.reserve(bwd.size() + 1 + fwd.size());
+            for (auto it = bwd.rbegin(); it != bwd.rend(); ++it) math_pts.push_back(*it);
+            math_pts.push_back(seed);
+            math_pts.insert(math_pts.end(), fwd.begin(), fwd.end());
+
+            // 按弧长重采样（固定点密度，让 Create 生长速度均匀、形态稳定）
+            std::vector<Vec2> world;
+            world.reserve(math_pts.size());
+            double sum_mag = 0.0;
+            for (const Vec2& mp : math_pts) {
+                world.push_back(axes_.to_screen(mp.x, mp.y));
+                sum_mag += field_at(mp).length();
+            }
+            const std::size_t resample_n =
+                std::max<std::size_t>(2, std::min<std::size_t>(160, math_pts.size()));
+            auto pts = resample_by_arclength(world, resample_n);
+            if (pts.size() < 2) continue;
+
+            Color c = color_;
+            if (color_by_magnitude_) {
+                const double avg = sum_mag / static_cast<double>(math_pts.size());
+                const float t = static_cast<float>(1.0 - std::exp(-avg * 0.8));
+                c.r = color_.r + (color_high_.r - color_.r) * t;
+                c.g = color_.g + (color_high_.g - color_.g) * t;
+                c.b = color_.b + (color_high_.b - color_.b) * t;
+                c.a = color_.a + (color_high_.a - color_.a) * t;
+            }
+            auto line = std::make_shared<PathMobject>();
+            line->set_points(std::move(pts));
+            line->set_fill(false);
+            line->set_stroke(c, width_);
+            add_child(line);
+        }
+    }
+}
+
+MobjectHandle StreamLines::line_at(std::size_t i) const {
+    if (i >= children_.size()) return MobjectHandle();
+    return MobjectHandle(children_[i]);
+}
+
+std::size_t StreamLines::point_count() const {
+    std::size_t n = 0;
+    for (const auto& c : children_) {
+        if (c) n += c->points().size();
+    }
+    return n;
+}
+
+std::unique_ptr<Mobject> StreamLines::clone() const {
+    auto c = std::make_unique<StreamLines>(axes_, field_, x_seeds_, y_seeds_, max_steps_,
+                                           step_size_, color_, width_, color_by_magnitude_,
+                                           color_high_);
+    c->copy_state_from(*this);
+    return c;
+}
+
+MobjectHandle make_stream_lines(const Axes& axes, std::function<Vec2(double, double)> field,
+                                int x_seeds, int y_seeds, double max_steps, double step_size,
+                                const Color& color, float width, bool color_by_magnitude,
+                                const Color& color_high) {
+    return MobjectHandle(std::make_shared<StreamLines>(
+        axes, std::move(field), x_seeds, y_seeds, max_steps, step_size, color, width,
+        color_by_magnitude, color_high));
+}
+
 }  // namespace mathanim

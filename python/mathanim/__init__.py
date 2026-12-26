@@ -1,0 +1,595 @@
+"""mathanim Python bindings (ctypes over the C ABI).
+
+Examples
+--------
+>>> from mathanim import Scene, Create
+>>> s = Scene(640, 360, 30)
+>>> c = s.circle(x=0, y=0, radius=1, color="blue")
+>>> s.play(Create(c, 1.0))
+>>> s.render_frame("frame.png", 0.5)  # doctest: +SKIP
+
+The compiled shared library is located via ``MATHANIM_LIB`` (full path) or
+``MATHANIM_LIB_DIR`` (directory), then next to this package, then in a
+``build/`` directory of the source tree.  Build it with CMake first::
+
+    cmake -S . -B build && cmake --build build
+    pip install .
+"""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import os
+import sys
+from pathlib import Path
+from typing import Iterable, Sequence, Tuple
+
+__version__ = "0.1.0"
+__all__ = [
+    "Scene",
+    "Mobject",
+    "Create",
+    "Write",
+    "FadeIn",
+    "FadeOut",
+    "GrowFromCenter",
+    "Shift",
+    "Rotate",
+    "Scale",
+    "Animation",
+    "Color",
+]
+
+Color = Tuple[float, float, float, float]
+
+# ---------------------------------------------------------------------------
+# Library loading
+# ---------------------------------------------------------------------------
+
+
+def _lib_filenames() -> list[str]:
+    if sys.platform.startswith("win"):
+        return ["mathanim.dll", "libmathanim.dll"]
+    if sys.platform == "darwin":
+        return ["libmathanim.dylib", "libmathanim.0.1.0.dylib"]
+    return ["libmathanim.so", "libmathanim.so.0.1.0", "libmathanim.so.0.1"]
+
+
+def _library_candidates() -> list[Path]:
+    names = _lib_filenames()
+    out: list[Path] = []
+
+    explicit = os.environ.get("MATHANIM_LIB")
+    if explicit:
+        out.append(Path(explicit))
+
+    lib_dir = os.environ.get("MATHANIM_LIB_DIR")
+    if lib_dir:
+        for name in names:
+            out.append(Path(lib_dir) / name)
+
+    here = Path(__file__).resolve().parent
+    for base in [here, here.parent, here.parent.parent]:
+        for name in names:
+            out.append(base / name)
+    # 源码树 / 当前目录下的 build 产物
+    roots = [here.parent.parent, Path.cwd()]
+    for root in roots:
+        for name in names:
+            out.append(root / "build" / name)
+        for name in names:
+            out.append(root / "dist" / name)
+    return out
+
+
+_dll_dir_handles: list = []
+
+
+def _prepare_windows_dll_search() -> None:
+    """Make MinGW runtime DLLs (libstdc++-6.dll etc.) discoverable on Windows."""
+    if not sys.platform.startswith("win"):
+        return
+    import shutil
+
+    dirs: list[Path] = []
+    for env_name in ("MATHANIM_MINGW_BIN", "MINGW_BIN"):
+        value = os.environ.get(env_name)
+        if value:
+            dirs.append(Path(value))
+    for tool in ("g++", "gcc"):
+        found = shutil.which(tool)
+        if found:
+            dirs.append(Path(found).resolve().parent)
+    dirs.extend(
+        [
+            Path("D:/mingw64/bin"),
+            Path("C:/msys64/mingw64/bin"),
+            Path("C:/msys64/ucrt64/bin"),
+            Path("C:/mingw64/bin"),
+            Path("C:/TDM-GCC-64/bin"),
+        ]
+    )
+    path_entries = os.environ.get("PATH", "").split(os.pathsep)
+    for directory in dirs:
+        if not directory.is_dir():
+            continue
+        try:
+            _dll_dir_handles.append(os.add_dll_directory(str(directory)))
+        except (AttributeError, OSError):  # pragma: no cover
+            pass
+        if str(directory) not in path_entries:
+            path_entries.insert(0, str(directory))
+    os.environ["PATH"] = os.pathsep.join(path_entries)
+
+
+_prepare_windows_dll_search()
+
+
+def _load_library() -> ctypes.CDLL:
+    errors: list[str] = []
+    for path in _library_candidates():
+        if not path.is_file():
+            continue
+        try:
+            return ctypes.CDLL(str(path))
+        except OSError as exc:  # pragma: no cover - platform specific
+            errors.append(f"{path}: {exc}")
+    found = ctypes.util.find_library("mathanim")
+    if found:
+        try:
+            return ctypes.CDLL(found)
+        except OSError as exc:
+            errors.append(f"{found}: {exc}")
+    detail = "\n".join(errors) if errors else "no candidate file found"
+    raise ImportError(
+        "无法加载 mathanim 共享库。请先运行 `cmake -S . -B build && cmake --build build`，"
+        "并设置环境变量 MATHANIM_LIB 为 libmathanim 的完整路径。\n" + detail
+    )
+
+
+_lib = _load_library()
+
+# ---------------------------------------------------------------------------
+# ctypes signatures
+# ---------------------------------------------------------------------------
+_c_void_p = ctypes.c_void_p
+_c_int = ctypes.c_int
+_c_float = ctypes.c_float
+_c_double = ctypes.c_double
+_c_char_p = ctypes.c_char_p
+
+
+def _sig(name: str, restype, argtypes: Sequence[object]):
+    fn = getattr(_lib, name)
+    fn.restype = restype
+    fn.argtypes = list(argtypes)
+    return fn
+
+
+_ma_scene_create = _sig("ma_scene_create", _c_void_p, [_c_int, _c_int, _c_int])
+_ma_scene_destroy = _sig("ma_scene_destroy", None, [_c_void_p])
+_ma_add_font_dir = _sig("ma_add_font_dir", None, [_c_char_p])
+_ma_last_error = _sig("ma_last_error", _c_char_p, [])
+
+_ma_scene_set_background = _sig(
+    "ma_scene_set_background", None, [_c_void_p, _c_float, _c_float, _c_float, _c_float]
+)
+_ma_scene_set_camera = _sig(
+    "ma_scene_set_camera", None, [_c_void_p, _c_float, _c_float, _c_float]
+)
+
+_ma_scene_add_circle = _sig(
+    "ma_scene_add_circle",
+    _c_int,
+    [_c_void_p, _c_float, _c_float, _c_float] + [_c_float] * 4,
+)
+_ma_scene_add_square = _sig(
+    "ma_scene_add_square",
+    _c_int,
+    [_c_void_p, _c_float, _c_float, _c_float] + [_c_float] * 4,
+)
+_ma_scene_add_rectangle = _sig(
+    "ma_scene_add_rectangle",
+    _c_int,
+    [_c_void_p, _c_float, _c_float, _c_float, _c_float] + [_c_float] * 4,
+)
+_ma_scene_add_dot = _sig(
+    "ma_scene_add_dot",
+    _c_int,
+    [_c_void_p, _c_float, _c_float, _c_float] + [_c_float] * 4,
+)
+_ma_scene_add_line = _sig(
+    "ma_scene_add_line",
+    _c_int,
+    [_c_void_p] + [_c_float] * 4 + [_c_float] * 4 + [_c_float],
+)
+_ma_scene_add_arrow = _sig(
+    "ma_scene_add_arrow",
+    _c_int,
+    [_c_void_p] + [_c_float] * 4 + [_c_float] * 4 + [_c_float],
+)
+_ma_scene_add_triangle = _sig(
+    "ma_scene_add_triangle",
+    _c_int,
+    [_c_void_p, _c_float, _c_float, _c_float] + [_c_float] * 4,
+)
+_ma_scene_add_text = _sig(
+    "ma_scene_add_text",
+    _c_int,
+    [_c_void_p, _c_char_p, _c_float, _c_float, _c_float] + [_c_float] * 4,
+)
+_ma_scene_add_math = _sig(
+    "ma_scene_add_math",
+    _c_int,
+    [_c_void_p, _c_char_p, _c_float, _c_float, _c_float] + [_c_float] * 4,
+)
+
+_ma_scene_wait = _sig("ma_scene_wait", None, [_c_void_p, _c_double])
+_ma_scene_duration = _sig("ma_scene_duration", _c_double, [_c_void_p])
+
+for _name in ["create", "write", "fade_in", "fade_out", "grow"]:
+    globals()[f"_ma_scene_play_{_name}"] = _sig(
+        f"ma_scene_play_{_name}", _c_int, [_c_void_p, _c_int, _c_double]
+    )
+_ma_scene_play_shift = _sig(
+    "ma_scene_play_shift", _c_int, [_c_void_p, _c_int, _c_float, _c_float, _c_double]
+)
+_ma_scene_play_rotate = _sig(
+    "ma_scene_play_rotate", _c_int, [_c_void_p, _c_int, _c_float, _c_double]
+)
+_ma_scene_play_scale = _sig(
+    "ma_scene_play_scale", _c_int, [_c_void_p, _c_int, _c_float, _c_double]
+)
+
+_ma_scene_add_sine_wave = _sig(
+    "ma_scene_add_sine_wave", _c_int, [_c_void_p, _c_double, _c_double, _c_double, _c_double]
+)
+_ma_scene_render_audio = _sig("ma_scene_render_audio", _c_int, [_c_void_p, _c_char_p])
+_ma_scene_render = _sig("ma_scene_render", _c_int, [_c_void_p, _c_char_p])
+_ma_scene_render_frame = _sig(
+    "ma_scene_render_frame", _c_int, [_c_void_p, _c_char_p, _c_double]
+)
+
+
+def _auto_register_font_dirs() -> None:
+    env = os.environ.get("MATHANIM_FONT_DIR")
+    if env and Path(env).is_dir():
+        _ma_add_font_dir(str(Path(env)).encode("utf-8"))
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here.parent.parent / "build" / "fonts",
+        Path.cwd() / "build" / "fonts",
+        Path(sys.prefix) / "share" / "mathanim" / "fonts",
+        Path("/usr/share/mathanim/fonts"),
+        Path("/usr/local/share/mathanim/fonts"),
+    ]
+    for path in candidates:
+        if path.is_dir():
+            _ma_add_font_dir(str(path).encode("utf-8"))
+
+
+_auto_register_font_dirs()
+
+# ---------------------------------------------------------------------------
+# Colors
+# ---------------------------------------------------------------------------
+_NAMED_COLORS: dict[str, Color] = {
+    "black": (0.0, 0.0, 0.0, 1.0),
+    "white": (1.0, 1.0, 1.0, 1.0),
+    "red": (0.85, 0.18, 0.18, 1.0),
+    "green": (0.18, 0.75, 0.25, 1.0),
+    "blue": (0.20, 0.45, 0.85, 1.0),
+    "yellow": (1.0, 0.85, 0.15, 1.0),
+    "orange": (1.0, 0.55, 0.1, 1.0),
+    "purple": (0.55, 0.25, 0.75, 1.0),
+    "cyan": (0.1, 0.8, 0.85, 1.0),
+    "teal": (0.1, 0.6, 0.6, 1.0),
+    "gray": (0.5, 0.5, 0.5, 1.0),
+    "grey": (0.5, 0.5, 0.5, 1.0),
+}
+
+
+def _parse_color(color) -> Color:
+    if color is None:
+        return (1.0, 1.0, 1.0, 1.0)
+    if isinstance(color, str):
+        key = color.strip().lower()
+        if key in _NAMED_COLORS:
+            return _NAMED_COLORS[key]
+        if key.startswith("#"):
+            h = key[1:]
+            if len(h) == 3:
+                h = "".join(ch * 2 for ch in h)
+            if len(h) == 6:
+                return (
+                    int(h[0:2], 16) / 255.0,
+                    int(h[2:4], 16) / 255.0,
+                    int(h[4:6], 16) / 255.0,
+                    1.0,
+                )
+            if len(h) == 8:
+                return (
+                    int(h[0:2], 16) / 255.0,
+                    int(h[2:4], 16) / 255.0,
+                    int(h[4:6], 16) / 255.0,
+                    int(h[6:8], 16) / 255.0,
+                )
+        raise ValueError(f"unknown color: {color!r}")
+    vals = list(color)
+    if len(vals) == 3:
+        vals.append(1.0)
+    if len(vals) != 4:
+        raise ValueError("color must be (r,g,b) or (r,g,b,a)")
+    return tuple(float(max(0.0, min(1.0, v))) for v in vals)  # type: ignore[return-value]
+
+
+def _error_message() -> str:
+    raw = _ma_last_error()
+    return raw.decode("utf-8", "replace") if raw else "unknown error"
+
+
+def _encode(text: str) -> bytes:
+    return str(text).encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Scene / Mobject / Animation
+# ---------------------------------------------------------------------------
+
+
+class Mobject:
+    """Handle to an object already added to a Scene."""
+
+    def __init__(self, scene: "Scene", obj_id: int):
+        self.scene = scene
+        self.id = obj_id
+
+    def __repr__(self) -> str:
+        return f"Mobject(id={self.id})"
+
+
+class Animation:
+    """Description of one animation; pass it to Scene.play()."""
+
+    def __init__(self, kind: str, obj: Mobject, *args):
+        self.kind = kind
+        self.obj = obj
+        self.args = args
+
+    def __repr__(self) -> str:
+        return f"{self.__class__.__name__}({self.obj!r}, {self.args!r})"
+
+
+class Create(Animation):
+    def __init__(self, obj: Mobject, duration: float = 1.0):
+        super().__init__("create", obj, float(duration))
+
+
+class Write(Animation):
+    def __init__(self, obj: Mobject, duration: float = 1.0):
+        super().__init__("write", obj, float(duration))
+
+
+class FadeIn(Animation):
+    def __init__(self, obj: Mobject, duration: float = 1.0):
+        super().__init__("fade_in", obj, float(duration))
+
+
+class FadeOut(Animation):
+    def __init__(self, obj: Mobject, duration: float = 1.0):
+        super().__init__("fade_out", obj, float(duration))
+
+
+class GrowFromCenter(Animation):
+    def __init__(self, obj: Mobject, duration: float = 1.0):
+        super().__init__("grow", obj, float(duration))
+
+
+class Shift(Animation):
+    def __init__(self, obj: Mobject, dx: float, dy: float = 0.0, duration: float = 1.0):
+        super().__init__("shift", obj, float(dx), float(dy), float(duration))
+
+
+class Rotate(Animation):
+    def __init__(self, obj: Mobject, degrees: float, duration: float = 1.0):
+        super().__init__("rotate", obj, float(degrees), float(duration))
+
+
+class Scale(Animation):
+    def __init__(self, obj: Mobject, factor: float, duration: float = 1.0):
+        super().__init__("scale", obj, float(factor), float(duration))
+
+
+class Scene:
+    """A math animation scene backed by the C++ engine."""
+
+    #: 最近创建的 Scene（Jupyter magic 用它找 cell 里的场景）
+    last_created: "Scene | None" = None
+    #: %%manim 传入的质量预设（width, height, fps）
+    _magic_quality: tuple[int, int, int] | None = None
+
+    def __init__(self, width: int | None = None, height: int | None = None, fps: int | None = None):
+        if self._magic_quality is not None:
+            qw, qh, qf = self._magic_quality
+            width = qw if width is None else width
+            height = qh if height is None else height
+            fps = qf if fps is None else fps
+        width = 854 if width is None else int(width)
+        height = 480 if height is None else int(height)
+        fps = 30 if fps is None else int(fps)
+        self._ptr = _ma_scene_create(width, height, fps)
+        if not self._ptr:
+            raise RuntimeError(_error_message())
+        self.width = width
+        self.height = height
+        self.fps = fps
+        Scene.last_created = self
+
+    def close(self) -> None:
+        ptr = getattr(self, "_ptr", None)
+        if ptr:
+            _ma_scene_destroy(ptr)
+            self._ptr = None
+            if Scene.last_created is self:
+                Scene.last_created = None
+
+    def __del__(self):  # pragma: no cover - interpreter shutdown ordering
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def __enter__(self) -> "Scene":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
+    # ---- setup ----
+    def set_background(self, color="black") -> "Scene":
+        r, g, b, a = _parse_color(color)
+        _ma_scene_set_background(self._ptr, r, g, b, a)
+        return self
+
+    def set_camera(self, x: float = 0.0, y: float = 0.0, world_width: float = 14.0) -> "Scene":
+        _ma_scene_set_camera(self._ptr, float(x), float(y), float(world_width))
+        return self
+
+    # ---- object factories ----
+    def _check_id(self, obj_id: int, what: str) -> int:
+        if obj_id < 0:
+            raise RuntimeError(f"cannot add {what}: {_error_message()}")
+        return obj_id
+
+    def circle(self, x: float = 0.0, y: float = 0.0, radius: float = 1.0, color="blue") -> Mobject:
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_circle(self._ptr, x, y, radius, r, g, b, a)
+        return Mobject(self, self._check_id(oid, "circle"))
+
+    def square(self, x: float = 0.0, y: float = 0.0, side: float = 1.5, color="blue") -> Mobject:
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_square(self._ptr, x, y, side, r, g, b, a)
+        return Mobject(self, self._check_id(oid, "square"))
+
+    def rectangle(
+        self, x: float = 0.0, y: float = 0.0, width: float = 2.0, height: float = 1.0,
+        color="blue",
+    ) -> Mobject:
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_rectangle(self._ptr, x, y, width, height, r, g, b, a)
+        return Mobject(self, self._check_id(oid, "rectangle"))
+
+    def dot(self, x: float = 0.0, y: float = 0.0, radius: float = 0.1, color="white") -> Mobject:
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_dot(self._ptr, x, y, radius, r, g, b, a)
+        return Mobject(self, self._check_id(oid, "dot"))
+
+    def line(
+        self, x1: float, y1: float, x2: float, y2: float, color="white",
+        stroke_width: float = 0.04,
+    ) -> Mobject:
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_line(self._ptr, x1, y1, x2, y2, r, g, b, a, stroke_width)
+        return Mobject(self, self._check_id(oid, "line"))
+
+    def arrow(
+        self, x1: float, y1: float, x2: float, y2: float, color="white",
+        stroke_width: float = 0.05,
+    ) -> Mobject:
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_arrow(self._ptr, x1, y1, x2, y2, r, g, b, a, stroke_width)
+        return Mobject(self, self._check_id(oid, "arrow"))
+
+    def triangle(self, x: float = 0.0, y: float = 0.0, side: float = 1.5, color="green") -> Mobject:
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_triangle(self._ptr, x, y, side, r, g, b, a)
+        return Mobject(self, self._check_id(oid, "triangle"))
+
+    def text(
+        self, content: str, x: float = 0.0, y: float = 0.0, font_size: float = 1.0,
+        color="white",
+    ) -> Mobject:
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_text(
+            self._ptr, _encode(content), x, y, font_size, r, g, b, a
+        )
+        return Mobject(self, self._check_id(oid, "text"))
+
+    def math(
+        self, latex: str, x: float = 0.0, y: float = 0.0, font_size: float = 1.0,
+        color="white",
+    ) -> Mobject:
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_math(self._ptr, _encode(latex), x, y, font_size, r, g, b, a)
+        return Mobject(self, self._check_id(oid, "math"))
+
+    # ---- timeline ----
+    def wait(self, seconds: float) -> "Scene":
+        _ma_scene_wait(self._ptr, float(seconds))
+        return self
+
+    @property
+    def duration(self) -> float:
+        return float(_ma_scene_duration(self._ptr))
+
+    def play(self, *animations: Animation) -> "Scene":
+        if not animations:
+            return self
+        for anim in animations:
+            self._play_one(anim)
+        return self
+
+    def _play_one(self, anim: Animation) -> None:
+        if not isinstance(anim, Animation):
+            raise TypeError(f"expected an Animation, got {type(anim)!r}")
+        if anim.obj.scene is not self:
+            raise ValueError("animation object belongs to another Scene")
+        oid = anim.obj.id
+        kind = anim.kind
+        args = anim.args
+        if kind == "create":
+            ok = _ma_scene_play_create(self._ptr, oid, args[0])
+        elif kind == "write":
+            ok = _ma_scene_play_write(self._ptr, oid, args[0])
+        elif kind == "fade_in":
+            ok = _ma_scene_play_fade_in(self._ptr, oid, args[0])
+        elif kind == "fade_out":
+            ok = _ma_scene_play_fade_out(self._ptr, oid, args[0])
+        elif kind == "grow":
+            ok = _ma_scene_play_grow(self._ptr, oid, args[0])
+        elif kind == "shift":
+            ok = _ma_scene_play_shift(self._ptr, oid, args[0], args[1], args[2])
+        elif kind == "rotate":
+            ok = _ma_scene_play_rotate(self._ptr, oid, args[0], args[1])
+        elif kind == "scale":
+            ok = _ma_scene_play_scale(self._ptr, oid, args[0], args[1])
+        else:
+            raise ValueError(f"unknown animation kind: {kind!r}")
+        if not ok:
+            raise RuntimeError(_error_message())
+
+    # ---- audio ----
+    def add_sine_wave(
+        self, freq: float, start_time: float = 0.0, duration: float = 1.0, volume: float = 0.5
+    ) -> "Scene":
+        ok = _ma_scene_add_sine_wave(self._ptr, freq, start_time, duration, volume)
+        if not ok:
+            raise RuntimeError(_error_message())
+        return self
+
+    def render_audio(self, path: str) -> str:
+        if not _ma_scene_render_audio(self._ptr, _encode(path)):
+            raise RuntimeError(_error_message())
+        return path
+
+    # ---- output ----
+    def render(self, path: str) -> str:
+        if not _ma_scene_render(self._ptr, _encode(path)):
+            raise RuntimeError(_error_message())
+        return path
+
+    def render_frame(self, path: str, time: float = -1.0) -> str:
+        if not _ma_scene_render_frame(self._ptr, _encode(path), float(time)):
+            raise RuntimeError(_error_message())
+        return path

@@ -25,9 +25,14 @@
 | 5 · 3D 场景化 | `ThreeDScene` + `Scene::set_camera_orientation`（场景级 3D 相机，yaw/pitch，兼容旧"各对象自带 view"写法）、`move_camera`；`Label3D` 锚点跟随 / 屏幕偏移 / 自动重投影；`Primitive3D` 通用 3D 图元全局深度排序（跨对象遮挡、曲线逐段拆图元）；`Scene::set_fog` 深度雾化（颜色向背景插值 + 透明度与线宽衰减） | ✅ 完成 |
 | 5 · 能力补齐 | 数值追踪 `ValueTracker`/`DecimalNumber`/`Integer` + 每帧 `updater` + `ChangeNumericValue`；组合动画 `Succession`/`AnimationGroup`/`LaggedStart`/`SpeedModifier`/`ThereAndBack` + `LaggedStartMap`；`ApplyFunction`/`ApplyMethod`/`Uncreate`/`ShowIncreasingSubsets`/`Flash`/`CircleIndicate`；`DashedLine`/`Star`/`Triangle`/`SurroundingRectangle`/`apply_matrix`；`VectorField`/`PolarPlane`/`ComplexPlane`/`BarChart`；`Polyhedron3D`（正多面体）/球面/`Arrow3D`/3D 标签；`Table`/`MathTable`/`Code`；`parse_cli`（`-ql/-qm/-qh/-qk/-p/-s/-o`） | ✅ 完成 |
 | 5 · 局部写出与状态动画 | 独立 `Write`（`Text`/`MathText` 逐字形显示，普通路径退化为 `Create`）、`ShowPartial`/`ShowPassingFlash`（弧长区间裁剪 + 滑动淡出）；`CountInFrom`/`UpdateFromAlphaFunc`/`AlwaysRedraw`/`Restore`/`FocusOn`；`MovingCameraScene` 与 `ZoomedScene`（2.5 倍放大取景框、边框、越界裁剪、确定性还原） | ✅ 完成 |
+| 6 · Bézier / 图像 / 流线 | `VMobject` 三次 Bézier（`CubicBezier` 分割/子段/自适应展平、圆/椭圆/弧）；自研 PNG **解码** + 5 种 filter + inflate；`ImageMobject` 双线性采样；`SVGMobject`（path 全命令 + 基本图元 + transform/fill/stroke/style）；`StreamLines` RK4 流线 | ✅ 完成 |
+| 6 · 音频与分屏 | WAV 读写 + 正弦/方波/三角合成 + 混音、`Scene::add_sound/add_sine_wave/render_audio`、MP4(AAC)/WebM(Opus) 二次混流；`Scene::add_viewport` 独立相机分屏视口 | ✅ 完成 |
+| 6 · 导出扩展 | 自研 GIF89a + LZW 编码；透明背景 RGBA PNG/APNG；`render_frames(dir, resume)` / `set_resume_frames` 帧序列断点续渲；WebM 导出 | ✅ 完成 |
+| 6 · LaTeX 与文字 shaping | `\overbrace`/`\underbrace`、`\substack`、`\xrightarrow`/`\xleftarrow`；多行环境自动编号 `(n)` + `\tag`/`\nonumber`；阿拉伯连接形、拉丁连字、RTL 基础双向重排 | ✅ 完成（GSUB/GPOS/MATH 表未做） |
+| 6 · 生态与平台 | C ABI（`capi.h`）+ Python ctypes 封装 + Jupyter `%%manim` magic；macOS 路径/字体/CI/Homebrew；可选 SDL2 实时预览（`MATHANIM_ENABLE_SDL2`，默认 OFF） | ✅ 完成（SDL2/macOS 实机验证待环境） |
 
-工程规模：约 13000 行 C++（库代码，含头文件与实现），**零第三方依赖**（PNG 编码、DEFLATE 压缩、
-软件光栅化、TrueType 解析全部自研）。
+工程规模：约 17200 行 C++（库代码，含头文件与实现）+ 约 790 行 Python 绑定，**零第三方依赖**（PNG 编解码、
+DEFLATE inflate/deflate、GIF LZW、WAV 合成、软件光栅化、TrueType 解析、SVG 解析全部自研）。
 
 ---
 
@@ -62,8 +67,13 @@ mathanim/
 │   ├── easing.hpp              # 缓动函数库
 │   ├── animation.hpp           # Animation 及具体动画
 │   ├── timeline.hpp            # 时间轴（串行 / 并行 / 错开）
-│   ├── canvas.hpp              # 软件光栅化器
-│   ├── png.hpp                 # PNG / DEFLATE / zlib 编码
+│   ├── canvas.hpp              # 软件光栅化器（含透明背景 RGBA 合成）
+│   ├── bezier.hpp              # 三次 Bézier / VMobject / 贝塞尔圆·椭圆·弧
+│   ├── image.hpp               # ImageMobject / SVGMobject（SVG 导入）
+│   ├── png.hpp                 # PNG / APNG 编码 + PNG 解码 / inflate
+│   ├── gif.hpp                 # GIF89a + LZW 编码
+│   ├── audio.hpp               # WAV 读写 / 波形合成 / 混音
+│   ├── capi.h                  # C ABI（供 ctypes / 其它语言调用）
 │   ├── renderer.hpp            # 渲染器
 │   ├── scene.hpp               # Scene（用户直接操作的对象）
 │   ├── axes.hpp                # Axes / NumberPlane / Graph / ImplicitCurve / NumberLine
@@ -79,11 +89,15 @@ mathanim/
 │   └── math/
 │       ├── vec.hpp             # Vec2T / Vec3T（header-only）
 │       └── matrix.hpp          # Mat4T（header-only）
-├── src/                        # 编译进库的实现
-├── docs/                       # 预览图与演示视频（求根公式、LaTeX 语法速查表）
+├── src/                        # 编译进库的实现（含 svg.cpp / gif.cpp / preview.cpp / capi.cpp）
+├── python/                     # Python 绑定（mathanim + `%%manim` Jupyter magic）
+├── packaging/                  # macOS 说明 / Homebrew formula
+├── .github/workflows/ci.yml    # Ubuntu / macOS / Windows CI
+├── docs/                       # 预览图、演示视频、云端 Linux 提示词
 ├── examples/                   # hello / circle_to_square / function_graph / math_text / quadratic_formula /
 │                               # latex_showcase / latex_syntax / matching_tex / number_line / curves_camera /
-│                               # space3d / surface3d / style_options / manim_classics / extensions / scene3d / motion_and_zoom
+│                               # space3d / surface3d / style_options / manim_classics / extensions / scene3d /
+│                               # motion_and_zoom / new_features
 ├── tests/                      # 单元测试 + 下游 find_package 验证工程
 ├── third_party/fonts/          # KaTeX 数学字体（MIT 许可）
 ├── tools/                      # 参考数值生成脚本 + PNG 裁剪工具
@@ -161,7 +175,7 @@ cmake --build build/downstream && ./build/downstream/downstream.exe
 ### Windows MSI 安装包
 
 顶层 `CMakeLists.txt` 末尾配了 CPack 的 **WIX** 生成器（WiX Toolset v4 .NET 工具），
-产物是 `dist/mathanim-0.1.0-win64.msi`（约 0.95 MB，未签名），默认装到 `C:\Program Files\mathanim`
+产物是 `dist/mathanim-0.1.0-win64.msi`（约 1.5 MB，未签名，含本轮新增头文件与 Python 绑定所需 DLL），默认装到 `C:\Program Files\mathanim`
 （64 位、per-machine）。
 
 安装内容：
@@ -169,7 +183,7 @@ cmake --build build/downstream && ./build/downstream/downstream.exe
 ```
 bin/libmathanim.dll                          # 动态库
 lib/libmathanim.a, libmathanim.dll.a         # 静态库 / 导入库
-include/mathanim/*.hpp（+ math/、version.hpp）
+include/mathanim/*.hpp（+ capi.h、math/、version.hpp）
 lib/cmake/mathanim/*.cmake                   # find_package(mathanim) 配置
 share/mathanim/fonts/*.ttf                   # KaTeX 字体
 share/doc/mathanim/README.md
@@ -444,6 +458,7 @@ auto title = make_math_text("一元二次方程求根公式的推导", 0.44f, fo
 | `examples/extensions.cpp` | **阶段 5 能力补齐**：数值追踪 + 字体切换 + Star/虚线/包围框 + BarChart + 3D 多面体/球面/箭头 + Orbit + Table/MathTable/Code（`--time T` 可抓单帧） |
 | `examples/scene3d.cpp` | **3D 场景化**：`ThreeDScene` 场景级相机 + `move_camera` / `Label3D` 自动跟随 / 空间曲线穿过立方体的跨对象深度排序 / `set_fog` 深度雾化（`--time T` 可抓单帧） |
 | `examples/motion_and_zoom.cpp` | **局部写出与放大取景**：`Write` 逐字形 + `CountInFrom` 计数 + `ShowPassingFlash` 滑动闪光 + `UpdateFromAlphaFunc`/`Restore` + `ZoomedScene` 2.5 倍取景框（`--time T` 可抓单帧） |
+| `examples/new_features.cpp` | **本轮新增能力**：Bézier 圆→方、`StreamLines` 流线、分屏视口、正弦配音、APNG + GIF 导出（`output out.apng [time] [frame.png]` 可抓单帧 PNG） |
 
 ### 求根公式的推导
 
@@ -1003,6 +1018,164 @@ scene.move_camera(-55.0f, 34.0f, 2.8);                    // 相机转动：立�
 
 ---
 
+## 本轮新增能力（第二轮补齐）
+
+### Bézier 与 VMobject（P1-2）
+
+```cpp
+auto circle = make_bezier_circle(1.2f, 4);            // 4 段三次 Bézier 精确圆
+auto square = make_square(2.0f);
+scene.play(Transform(circle, square, 1.2));           // VMobject 同段数逐控制点插值
+```
+
+* `bezier.hpp`：`CubicBezier{evaluate, derivative, split, subsegment, flatten_into}`（按弦高自适应细分）。
+* `VMobject : PathMobject`：`set_beziers(segments, closed)` / `flatten()` / `is_vmobject()`；
+  `make_bezier_circle / make_bezier_ellipse / make_bezier_arc`。`Transform` 时两个 `VMobject`
+  段数相同则直接逐控制点插值（更平滑），否则退回 `blend_points`。
+
+### 图像与 SVG（P1-3）
+
+```cpp
+auto img = load_image("photo.png", 3.0f);      // PNG 解码：RGB/RGBA/灰度/调色板，8/16 位，5 种 filter
+auto svg = load_svg("logo.svg", 2.0f);         // 路径 M/L/H/V/C/S/Q/T/A/Z、circle/ellipse/rect/line/
+scene.add(img, svg);                           // polyline/polygon/g、transform、fill/stroke/style
+auto px = decode_png(path);                    // PngImage{width,height,rgba}
+```
+
+* 自研 PNG **解码**（`InflateReader` + 固定/动态 Huffman、stored block、PNG 5 种 filter 反滤波）
+  与编码器位于同一 `png.cpp`；`encode_png_rgba` / `write_apng(..., rgba=true)` 支持直出 RGBA。
+* `ImageMobject`：按目标矩形逐像素逆变换 + 双线性采样，alpha 合成公式正确处理半透明叠加。
+* `SVGMobject`：极简 XML 扫描（不依赖 XML 库）；解析完按内容包围盒缩放到目标高度、居中并翻转 y；
+  `make_svg(path, height)` 返回 `MobjectHandle`，可直接 `Create` / `Transform` / 克隆。
+
+### 流线 StreamLines（P2-3）
+
+```cpp
+Axes axes(-2, 2, -2, 2, 6, 6);
+auto flow = make_stream_lines(axes, [](double x, double y) { return Vec2{-y, x}; },
+                              12, 9, 140, 0.045, CYAN, 0.028f,
+                              /*color_by_magnitude=*/true, YELLOW);
+```
+
+* 在坐标范围内均匀撒种子，沿归一化向量场**双向 RK4** 积分；遇零场/静止点/出界停止；
+  按弧长重采样到 ≤160 点，线条粗细与 `Create` 生长速度均匀；`color_by_magnitude` 按平均场强在
+  `color → color_high` 间插值；`line_count()` / `line_at(i)` 可取单条线。
+
+### 音频 / 配音（P1-5）
+
+```cpp
+scene.add_sine_wave(440.0, 0.0, 2.5, 0.4);              // 正弦（waveform: 0 正弦 1 方波 2 三角）
+scene.add_sound("voice.wav", 0.5, 1.0);                 // PCM16 单/双声道 WAV
+scene.render("out.mp4");                                // 视频 + 音频二次混流（AAC）
+scene.render("out.webm");                               // WebM（VP9 + Opus）
+scene.render_audio("mix.wav");                          // 只导出混音
+```
+
+* `audio.hpp`：`AudioClip`、`write_wav`/`read_wav`、`synthesize_wave`（5ms 包络防爆音）、
+  `mix_audio`、`audio_mix_duration`；WAV 路径走 UTF-8 安全文件接口。
+* MP4/WebM 导出先出画面再调 ffmpeg 混流；无音轨时与原流程完全一致；APNG/PNG/GIF 静默忽略音轨。
+
+### 分屏 / 多相机视口（P1-4）
+
+```cpp
+auto cam = std::make_shared<Camera>();
+cam->move_to(Vec2{0, 0}).scale_to(2.0f);                 // 2 倍放大局部
+scene.add_viewport(632, 330, 300, 190, cam, {lens},
+                   Color::hex(0x101828), WHITE, 2.0f);   // 像素矩形 x,y,w,h + 独立对象集
+```
+
+* 每个 `Viewport` 保存独立相机、对象列表及快照（加入时抓取），每帧主画面后依次渲染到子 `Canvas` 再
+  `blit`；视口内对象的动画/updater 照常生效，`restore()` 一并还原；`viewport_at(i)` 可检查/修改。
+
+### 导出扩展（P3-4）
+
+| 格式 | 说明 |
+| --- | --- |
+| `.gif` | 自研 GIF89a 编码：6×6×6 全局调色板 + LZW（码宽加宽时机与解码器对齐）；`Scene::render("x.gif")` |
+| 透明 PNG / APNG | `set_background(Color{0,0,0,0})` 后导出 `.png` / `.apng`，输出 RGBA 并保留 alpha |
+| WebM | `scene.render("x.webm")`，ffmpeg `libvpx-vp9`（有音轨时混 `libopus`） |
+| 断点续渲 | `scene.render_frames(dir, /*resume=*/true)` 或 `scene.set_resume_frames(true)`：跳过已存在且非空的帧文件 |
+| PNG 解码 | `decode_png(path)` / `read_png_file(path)`：RGB/RGBA/灰度/调色板，8/16 位，非隔行 |
+
+### LaTeX 扩展与排版（P2-1 / P2-2）
+
+| 写法 | 效果 |
+| --- | --- |
+| `\overbrace{a+b+c}^{n}` / `\underbrace{...}_{...}` | 矢量折线花括号（自适应宽度）+ 上/下标签 |
+| `\substack{i=1 \\ j=2}` | 紧凑小字号下标堆叠（用于 `\sum_{...}`、`\prod` 等） |
+| `\xrightarrow[below]{above}` / `\xleftarrow` | 箭头主体 + 上/下标签自动排布 |
+| `\begin{aligned} a &= b \\ &= c \end{aligned}` | 自动右侧编号 `(1)` `(2)`；`align/align*/gather/gathered/split/eqnarray/equation/multline` 同样自动编号 |
+| `\tag{*} ` / `\tag*{*}` / `\nonumber` / `\notag` | 自定义编号（`\tag{x}` → `(x)`，`\tag*{x}` → `x`）/ 取消该行编号 |
+
+文字 shaping（`text.hpp` / `text.cpp`）：`is_rtl_codepoint`、`bidi_reorder_codepoints`（基础双向重排）、
+`arabic_presentation_form`（阿拉伯字母孤立/词首/词中/词尾呈现形 U+FE70..FEFF）；`Text::rebuild()` 自动做
+阿拉伯连接形替换、拉丁连字（ff/fi/fl/ffi/ffl，字体有字形才替换）与 RTL 视觉序重排。
+
+### SDL2 实时预览（P0-1，可选）
+
+```bash
+cmake -S . -B build -DMATHANIM_ENABLE_SDL2=ON   # 需系统已装 SDL2；默认 OFF 保持零依赖
+```
+
+```cpp
+scene.render_preview();                 // 窗口播放：空格暂停/继续、左右逐帧、Esc 退出
+scene.set_key_callback(...);            // 键盘事件
+scene.set_mouse_callback(...);          // 鼠标事件
+```
+
+无 SDL2 时 `render_preview()` 返回 `false` 并打印中文提示，不中断构建；`InteractiveScene` 封装了回调。
+
+### C ABI 与 Python / Jupyter（P3-3）
+
+`include/mathanim/capi.h` 提供纯 C 接口（`ma_scene_*` / `ma_play_*` / `ma_scene_add_*` /
+`ma_scene_render` / `ma_scene_render_frame` / `ma_add_font_dir` / `ma_last_error`），动态库直接导出。
+
+```bash
+pip install .                          # 或 PYTHONPATH=python（需先构建出 libmathanim.dll/.so）
+```
+
+```python
+from mathanim import Scene, Circle, Square, Create, Transform, Write, FadeOut
+
+scene = Scene(1280, 720, 30)
+a, b = Circle(1.2, color="#e04646"), Square(2.0, color="#4682e0")
+scene.play(Create(a, 1.0))
+scene.play(Transform(a, b, 1.2))
+scene.play(FadeOut(a, 0.8))
+scene.render("out.mp4")                # 也支持 .apng / .gif / .png
+```
+
+Jupyter 中加载扩展后可用 magic：
+
+```python
+%load_ext mathanim.magic
+%%manim -qm -o demo.mp4
+from mathanim import *
+s = Scene(1280, 720, 30)
+c = Circle(1.5, color="#ffd166")
+s.play(Create(c, 1.0))
+s.render("demo.mp4")
+```
+
+* Windows 下绑定会把 `g++` 所在目录（MinGW 运行时 DLL 位置）加入 `os.add_dll_directory` 与 `PATH`，
+  避免 `libstdc++-6.dll` / `libgcc_s_seh-1.dll` 找不到。
+* 无 ffmpeg 时 magic 退化为输出最后一帧 PNG。详见 `python/README.md`。
+
+### macOS / CI（P3-1）
+
+* `src/paths.hpp`：`__APPLE__` 走 `_NSGetExecutablePath`；字体搜索加入 `~/Library/Application Support/mathanim/fonts`、
+  `~/Library/Fonts`、`/Library/Fonts`、`/System/Library/Fonts` 等；CJK 候选含苹方/黑体等。
+* `CMakeLists.txt`：`APPLE` 分支配置 CPack `DragNDrop`（dmg）与 `productbuild` 变量；
+  `packaging/homebrew/mathanim.rb` 为 Homebrew formula 模板，`packaging/macos/README.md` 写打包步骤。
+* `.github/workflows/ci.yml`：Ubuntu / macOS / Windows 三平台矩阵跑配置、构建、`ctest`。
+  > 本机为 Windows，macOS 构建与 dmg 产物需在 mac 或 CI runner 上验证。
+
+### 云端 Linux 验证提示词
+
+见 `docs/linux_cloud_prompt.md`（给云端 Linux 代理/会话的完整构建、测试、打包与发布指令）。
+
+---
+
 ## 测试
 
 ```bash
@@ -1058,6 +1231,7 @@ ctest --test-dir build --output-on-failure
   `CountInFrom`（ValueTracker / DecimalNumber）、`UpdateFromAlphaFunc`、`AlwaysRedraw` 常驻 updater、`Restore`、`FocusOn`；
   **场景子类**：`MovingCameraScene`、`ZoomedScene` 放大框（窗口外像素不变、边框、取景相机动画与乱序确定性、
   窗口越界裁剪）。
+* `tests/test_new_features.cpp`：本轮新增能力 **391 条断言**：三次 Bézier（分割/子段/展平/圆面积/VMobject 形变）、PNG 解码往返与透明通道、`ImageMobject`/`SVGMobject`、`StreamLines`（旋转场同心圆、静态场、零场）、音频波形/混音/WAV、分屏视口（隔离/独立相机/越界）、GIF/APNG/透明 PNG/resume 帧序列、LaTeX 扩展（brace/substack/xarrow/编号/tag/nonumber）、文字 shaping（RTL/阿拉伯连接形/连字）。
 * `tests/ttf_crosscheck.cpp`：本库的 TrueType 解析器与 **fontTools**（业界参考实现）
   逐码位交叉校验 `advance` 与轮廓数——673 个码位 0 不符。
 
@@ -1174,11 +1348,12 @@ PNG 编码器也做过独立校验：用 Python 的 `zlib` 解码本库输出的
 
 ## 后续计划
 
-* **预览窗口**：SDL2 实时预览（当前只支持离渲染）。
-* **换 Skia 渲染后端**：只影响 `Canvas` 的实现，`Mobject` / `Animation` / `Scene` 不用改。
-* **3D 进阶**：任意三角网格（非参数曲面）、锁定 3D 轴的组合镜头、球面相机 `Camera3D` 视角控制器。
-* **更完整的 LaTeX 支持**：真正的 OpenType 数学布局（MATH 断连表）、多行公式整体编号（`align` 带编号）。
-* **更多数学对象**：带标签的向量、`Dot` 网格、极坐标曲线函数、范围/值域自适应坐标轴。
-* **3D 进阶（剩余）**：`MultiCamera` / 分屏、逐像素深度缓冲（透明面与复杂相交的精确排序）。
-* **交互与生态**：SDL2 实时预览、`InteractiveScene`、GIF/WebM 导出、SVG 导入。
-* **复刻 3Blue1Brown 片段**作为 showcase（`examples/function_graph.cpp` 已是雏形，`extensions.cpp` 展示 3D 多面体）。
+* **P3-2 渲染后端**：抽 `ICanvas` 接口（`clear / fill_contours / stroke_path / draw_image / pixels`），
+  `SoftwareCanvas` 为默认实现，新增 `MATHANIM_RENDER_BACKEND=software|skia|gl` 选项；GPU 后端需在独立 TU 中编译，
+  与软件后端逐像素/视觉一致性对比后再切换。
+* **P2-2 剩余**：TrueType `GSUB`（连字/字形替换）、`GPOS`（字距）、OpenType `MATH`（断连/伸缩表）解析；
+  当前自带 KaTeX 字体子集不含这些表，需换完整数学字体（如 Latin Modern Math / STIX Two Math）验证。
+* **实机验证**：在装有 SDL2 的机器验证 `render_preview()` 窗口交互；在 macOS / GitHub Actions 上验证 dmg 打包、
+  字体搜索与 Homebrew formula。
+* **3D 进阶**：任意三角网格（非参数曲面）、锁定 3D 轴的组合镜头、逐像素深度缓冲（透明面与复杂相交的精确排序）。
+* **交互与生态**：Python 绑定补齐 3D / 视口 / 音频 API；Web 播放器导出。

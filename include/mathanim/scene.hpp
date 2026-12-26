@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include "mathanim/animation.hpp"
+#include "mathanim/audio.hpp"
 #include "mathanim/camera.hpp"
 #include "mathanim/canvas.hpp"
 #include "mathanim/mobject.hpp"
@@ -16,6 +18,21 @@
 #include "mathanim/timeline.hpp"
 
 namespace mathanim {
+
+/// 分屏视口：在画布像素矩形 (x,y,width,height) 内用独立相机重绘一组对象
+struct MATHANIM_API Viewport {
+    int x{0};
+    int y{0};
+    int width{0};
+    int height{0};
+    Color background{BLACK};
+    Color border{WHITE};
+    float border_width{0.0f};
+    std::shared_ptr<Camera> camera;
+    std::shared_ptr<Mobject> camera_snapshot;
+    std::vector<MobjectPtr> objects;
+    std::vector<std::unique_ptr<Mobject>> snapshots;
+};
 
 // ---------------------------------------------------------------------------
 // 场景：用户直接操作的对象（方案 §1.3 的 API）
@@ -63,6 +80,38 @@ public:
     Scene& set_camera(const Vec2& center, float world_width);
     /// 镜头聚焦到目标包围盒 + buff（FocusOn 的便捷调用；aspect 取画布宽高比）
     Scene& focus_on(MobjectPtr target, float buff = 0.5f, double duration = 1.0);
+
+    // ---- 分屏 / 多相机视口 ----
+    /// 添加一个分屏视口：独立相机 + 独立对象列表 + 背景；可设边框
+    Scene& add_viewport(int x, int y, int width, int height, std::shared_ptr<Camera> camera,
+                        std::vector<MobjectPtr> objects, const Color& background = BLACK,
+                        const Color& border = WHITE, float border_width = 0.0f);
+    Scene& clear_viewports();
+    std::size_t viewport_count() const { return viewports_.size(); }
+    Viewport* viewport_at(std::size_t i) {
+        return i < viewports_.size() ? &viewports_[i] : nullptr;
+    }
+
+    // ---- 音频（配音 / 声效）----
+    /// 加入 WAV 音频片段（start_time 秒处开始，volume 为线性增益）
+    Scene& add_sound(const std::string& path, double start_time = 0.0, double volume = 1.0);
+    /// 合成正弦 / 方波 / 三角波（waveform: 0 正弦 1 方波 2 三角）
+    Scene& add_sine_wave(double freq, double start_time, double duration, double volume = 0.5,
+                         int waveform = 0);
+    Scene& clear_audio();
+    bool has_audio() const { return !audio_.empty(); }
+    double audio_duration() const;
+    /// 把所有音频混成 WAV 写文件（MP4/WebM 导出时内部也调用它）
+    bool render_audio(const std::string& path) const;
+
+    // ---- 实时预览（需 MATHANIM_ENABLE_SDL2=ON；否则 render_preview 返回 false 并提示）----
+    static bool preview_available();
+    /// 打开窗口播放当前场景：空格暂停/继续、左右键逐帧、Esc 退出
+    bool render_preview();
+    using KeyCallback = std::function<void(const std::string& key, bool down)>;
+    using MouseCallback = std::function<void(float x, float y, int button, bool down)>;
+    Scene& set_key_callback(KeyCallback cb);
+    Scene& set_mouse_callback(MouseCallback cb);
 
     // ---- 3D 相机（场景级；场景内所有 Object3D 共享同一视角）----
     /// 设置 3D 相机朝向（yaw 方位角 / pitch 仰角，单位度）。立即作用于场景内所有 3D 对象，
@@ -162,8 +211,14 @@ public:
     bool render(const std::string& path);
     /// 渲染单帧 PNG（time < 0 表示最后一帧）
     bool render_frame(const std::string& path, double time = -1.0);
-    /// 渲染 PNG 序列到目录
-    bool render_frames(const std::string& dir);
+    /// 渲染 PNG 序列到目录；resume=true 时跳过已存在且非空的帧（断点续渲）
+    bool render_frames(const std::string& dir, bool resume = false);
+    /// render() 导出 MP4/WebM 时是否对帧序列启用断点续渲（默认 false）
+    Scene& set_resume_frames(bool resume) {
+        resume_frames_ = resume;
+        return *this;
+    }
+    bool resume_frames() const { return resume_frames_; }
 
     Canvas& canvas() { return canvas_; }
     const Renderer& renderer() const { return renderer_; }
@@ -189,6 +244,8 @@ private:
     void bind_animation_view(const std::shared_ptr<Animation>& ptr);
     /// 把场景视角同步到场景内所有 3D 对象（每帧时间轴推进之后调用）
     void sync_view3d();
+    bool in_viewport(const Mobject* m) const;
+    void draw_viewports();
 
 protected:
     /// 每帧公共流程：恢复快照 → 推进时间轴 → 同步视角 → updater → 相机 → 清屏 → 绘制 → 叠加层
@@ -212,6 +269,11 @@ protected:
     std::shared_ptr<View3D> view3d_snapshot_;    ///< 3D 视角初始快照（确定性渲染）
     bool view3d_explicit_{false};  ///< 用户显式调用过 set_camera_orientation
     bool view3d_bound_{false};     ///< 已采纳过 3D 对象或显式设置的场景视角
+    std::vector<Viewport> viewports_;  ///< 分屏视口（每帧主画面后依次绘制）
+    std::vector<AudioClip> audio_;     ///< 音轨片段
+    KeyCallback key_callback_;
+    MouseCallback mouse_callback_;
+    bool resume_frames_{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -310,6 +372,18 @@ private:
     int win_h_{0};
     Color border_color_{WHITE};
     float border_width_{3.0f};
+};
+
+// ---------------------------------------------------------------------------
+// InteractiveScene：带键盘 / 鼠标回调的预览场景
+// ---------------------------------------------------------------------------
+class MATHANIM_API InteractiveScene : public Scene {
+public:
+    explicit InteractiveScene(int width = 1280, int height = 720, int fps = 60);
+    InteractiveScene& on_key(KeyCallback cb);
+    InteractiveScene& on_mouse(MouseCallback cb);
+    /// 打开实时预览窗口（无 SDL2 时返回 false）
+    bool run() { return render_preview(); }
 };
 
 }  // namespace mathanim

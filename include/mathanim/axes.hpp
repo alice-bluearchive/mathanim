@@ -232,6 +232,38 @@ private:
     Color color_{BLUE};
 };
 
+// ---------------------------------------------------------------------------
+// StreamLines：沿向量场积分出的流线（Manim StreamLines）
+// 从规则种子点出发，用 RK4 双向积分并把速度归一化，按弧长重采样后逐条存为
+// PathMobject 子对象；color_by_magnitude 时按平均场强在 color / color_high 间插值。
+// ---------------------------------------------------------------------------
+class MATHANIM_API StreamLines : public Mobject {
+public:
+    StreamLines(const Axes& axes, std::function<Vec2(double, double)> field,
+                int x_seeds = 10, int y_seeds = 7, double max_steps = 120,
+                double step_size = 0.045, const Color& color = CYAN, float width = 0.025f,
+                bool color_by_magnitude = false, const Color& color_high = YELLOW);
+
+    std::size_t line_count() const { return children_.size(); }
+    MobjectHandle line_at(std::size_t i) const;
+    std::size_t point_count() const;
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    void rebuild();
+
+    Axes axes_;
+    std::function<Vec2(double, double)> field_;
+    int x_seeds_{10};
+    int y_seeds_{7};
+    double max_steps_{120};
+    double step_size_{0.045};
+    Color color_{CYAN};
+    float width_{0.025f};
+    bool color_by_magnitude_{false};
+    Color color_high_{YELLOW};
+};
+
 MATHANIM_API MobjectHandle make_vector_field(const Axes& axes,
                                               std::function<Vec2(double, double)> field,
                                               double x_step = 0.6, double y_step = 0.6,
@@ -244,5 +276,12 @@ MATHANIM_API MobjectHandle make_complex_plane(float real_range = 3.0f, float ima
 MATHANIM_API MobjectHandle make_bar_chart(std::vector<float> values, float bar_width = 0.7f,
                                           float gap = 0.2f, const Color& color = BLUE,
                                           float max_height = 4.0f);
+MATHANIM_API MobjectHandle make_stream_lines(const Axes& axes,
+                                             std::function<Vec2(double, double)> field,
+                                             int x_seeds = 10, int y_seeds = 7,
+                                             double max_steps = 120, double step_size = 0.045,
+                                             const Color& color = CYAN, float width = 0.025f,
+                                             bool color_by_magnitude = false,
+                                             const Color& color_high = YELLOW);
 
 }  // namespace mathanim

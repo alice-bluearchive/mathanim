@@ -6,9 +6,11 @@
 // 所以统一走 to_path()：按 UTF-8 解释，再交给宽字符 API。
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #if defined(_WIN32)
 #  ifndef WIN32_LEAN_AND_MEAN
@@ -17,6 +19,8 @@
 #  include <windows.h>
 #elif defined(__linux__)
 #  include <unistd.h>
+#elif defined(__APPLE__)
+#  include <mach-o/dyld.h>
 #endif
 
 namespace mathanim {
@@ -70,6 +74,19 @@ inline std::string exe_dir() {
     const std::string full(buf);
     const auto pos = full.find_last_of('/');
     return pos == std::string::npos ? std::string(".") : full.substr(0, pos);
+#elif defined(__APPLE__)
+    // macOS：_NSGetExecutablePath 首次调用返回所需缓冲区大小，第二次取真实路径
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    if (size == 0) return {};
+    std::vector<char> buf(size + 1, '\0');
+    if (_NSGetExecutablePath(buf.data(), &size) != 0) return {};
+    std::error_code ec;
+    const std::filesystem::path exe = std::filesystem::weakly_canonical(
+        std::filesystem::path(buf.data()), ec);
+    const std::filesystem::path dir = ec ? std::filesystem::path(buf.data()).parent_path()
+                                         : exe.parent_path();
+    return dir.empty() ? std::string(".") : dir.string();
 #else
     return {};
 #endif

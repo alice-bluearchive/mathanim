@@ -797,8 +797,26 @@ std::shared_ptr<Font> Font::default_font() {
             dirs.push_back(ed + "/fonts");
             dirs.push_back(ed + "/../fonts");
             dirs.push_back(ed + "/../share/mathanim/fonts");
+#if defined(__APPLE__)
+            dirs.push_back(ed + "/../Resources/fonts");
+#endif
         }
     }
+    // 用户级字体目录（macOS Application Support / Linux XDG / HOME 下自建目录）
+    if (const char* home = std::getenv("HOME")) {
+        const std::string h(home);
+#if defined(__APPLE__)
+        dirs.push_back(h + "/Library/Application Support/mathanim/fonts");
+        dirs.push_back(h + "/Library/Fonts");
+#else
+        dirs.push_back(h + "/.local/share/mathanim/fonts");
+#endif
+    }
+#if defined(__APPLE__)
+    dirs.emplace_back("/Library/Fonts");
+    dirs.emplace_back("/System/Library/Fonts");
+    dirs.emplace_back("/System/Library/Fonts/Supplemental");
+#endif
 
     static const char* kPreferred[] = {
         "KaTeX_Main-Regular.ttf",
@@ -852,6 +870,10 @@ std::shared_ptr<Font> Font::find_cjk_font() {
         "C:/Windows/Fonts/Deng.ttf",       // 等线
         "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/STHeiti Light.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/Library/Fonts/Arial Unicode.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
@@ -860,7 +882,15 @@ std::shared_ptr<Font> Font::find_cjk_font() {
         "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
     };
 
-    for (const char* path : kCjkFiles) {
+    std::vector<std::string> cjk_paths;
+    for (const char* p : kCjkFiles) cjk_paths.emplace_back(p);
+#if defined(__APPLE__)
+    if (const char* home = std::getenv("HOME")) {
+        cjk_paths.push_back(std::string(home) + "/Library/Fonts/Arial Unicode.ttf");
+        cjk_paths.push_back(std::string(home) + "/Library/Fonts/NotoSansCJK-Regular.ttc");
+    }
+#endif
+    for (const std::string& path : cjk_paths) {
         if (!file_exists(path)) continue;
         auto f = load_cached(path);
         if (!f) continue;

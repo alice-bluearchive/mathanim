@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mathanim"
+version = "0.1.0"
+description = "Zero-dependency C++ math animation library (Manim-like) with Python ctypes bindings"
+readme = "python/README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "alice-bluearchive" }]
+keywords = ["manim", "animation", "math", "latex", "cpp"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C++",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.optional-dependencies]
+jupyter = ["ipython>=8"]
+
+[tool.setuptools]
+package-dir = { "" = "python" }
+
+[tool.setuptools.packages.find]
+where = ["python"]

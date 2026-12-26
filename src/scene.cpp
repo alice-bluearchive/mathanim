@@ -9,6 +9,9 @@
 #include <filesystem>
 #include <string>
 
+#include "mathanim/bezier.hpp"
+#include "mathanim/gif.hpp"
+
 namespace mathanim {
 
 
@@ -226,6 +229,7 @@ void Scene::render_current_frame(double t) {
     apply_camera();
     canvas_.clear(background_);
     renderer_.render(objects_, canvas_);
+    draw_viewports();
     draw_overlays();
 }
 
@@ -277,9 +281,10 @@ void Scene::register_animation(const std::shared_ptr<Animation>& ptr) {
     if (!ptr) return;
 
     // 相机不是画面对象：由 apply_camera() 单独驱动，别把它加进 objects_。
-    // 任何 Camera（含 ZoomedScene 的取景相机）都不该进画面对象列表。
+    // 任何 Camera（含 ZoomedScene 的取景相机 / 分屏相机）都不该进画面对象列表。
     for (const auto& t : ptr->targets()) {
         if (!t || dynamic_cast<Camera*>(t.get()) != nullptr) continue;
+        if (in_viewport(t.get())) continue;  // 分屏对象只属于视口，不进主画面
         ensure_in_scene(t);
     }
 
@@ -315,6 +320,15 @@ void Scene::restore() {
     // 3D 视角同理：先回到初始视角，时间轴推进里的 Orbit 再把它转到 t 时刻的角度
     if (view3d_ && view3d_snapshot_) *view3d_ = *view3d_snapshot_;
     restore_extra();
+    // 分屏视口：对象与各自相机也要还原（保证乱序渲染确定性）
+    for (auto& vp : viewports_) {
+        if (vp.camera && vp.camera_snapshot) vp.camera->copy_state_from(*vp.camera_snapshot);
+        for (std::size_t i = 0; i < vp.objects.size() && i < vp.snapshots.size(); ++i) {
+            if (vp.objects[i] && vp.snapshots[i]) {
+                vp.objects[i]->copy_state_from(*vp.snapshots[i]);
+            }
+        }
+    }
 }
 
 void Scene::apply_updaters(double t) {
@@ -326,9 +340,121 @@ void Scene::apply_updaters(double t) {
             }
         }
     };
-    for (const auto& o : objects_) {
-        if (o) Walker::run(*o, t);
+    std::vector<Mobject*> walked;
+    auto run = [&](MobjectPtr o) {
+        if (!o) return;
+        if (std::find(walked.begin(), walked.end(), o.get()) != walked.end()) return;
+        walked.push_back(o.get());
+        Walker::run(*o, t);
+    };
+    for (const auto& o : objects_) run(o);
+    for (const auto& vp : viewports_) {
+        for (const auto& o : vp.objects) run(o);
     }
+}
+
+// ---------------------------------------------------------------------------
+// 分屏 / 多相机视口
+// ---------------------------------------------------------------------------
+Scene& Scene::add_viewport(int x, int y, int width, int height,
+                           std::shared_ptr<Camera> camera, std::vector<MobjectPtr> objects,
+                           const Color& background, const Color& border, float border_width) {
+    Viewport vp;
+    vp.x = x;
+    vp.y = y;
+    vp.width = std::max(0, width);
+    vp.height = std::max(0, height);
+    vp.background = background;
+    vp.border = border;
+    vp.border_width = std::max(0.0f, border_width);
+    vp.camera = camera ? std::move(camera) : std::make_shared<Camera>(14.0f);
+    vp.camera_snapshot = vp.camera->clone();
+    for (auto& o : objects) {
+        if (!o) continue;
+        bind_view3d(o);
+        vp.objects.push_back(o);
+        vp.snapshots.push_back(o->clone());
+    }
+    viewports_.push_back(std::move(vp));
+    return *this;
+}
+
+Scene& Scene::clear_viewports() {
+    viewports_.clear();
+    return *this;
+}
+
+bool Scene::in_viewport(const Mobject* m) const {
+    if (!m) return false;
+    for (const auto& vp : viewports_) {
+        for (const auto& o : vp.objects) {
+            if (o.get() == m) return true;
+        }
+    }
+    return false;
+}
+
+void Scene::draw_viewports() {
+    for (const auto& vp : viewports_) {
+        if (vp.width <= 1 || vp.height <= 1 || !vp.camera) continue;
+        Canvas sub(vp.width, vp.height, vp.background);
+        sub.set_viewport(vp.camera->center(), vp.camera->world_width());
+        renderer_.render(vp.objects, sub);
+        canvas_.blit(sub, vp.x, vp.y);
+        if (vp.border_width > 0.0f) {
+            canvas_.stroke_rect_px(vp.x, vp.y, vp.x + vp.width - 1, vp.y + vp.height - 1,
+                                   vp.border_width, vp.border);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 音频
+// ---------------------------------------------------------------------------
+Scene& Scene::add_sound(const std::string& path, double start_time, double volume) {
+    AudioClip clip;
+    if (read_wav(path, clip.samples, clip.sample_rate, clip.channels)) {
+        clip.start_time = std::max(0.0, start_time);
+        clip.volume = std::max(0.0, volume);
+        audio_.push_back(std::move(clip));
+    }
+    return *this;
+}
+
+Scene& Scene::add_sine_wave(double freq, double start_time, double duration, double volume,
+                            int waveform) {
+    AudioClip clip;
+    clip.sample_rate = 44100;
+    clip.channels = 2;
+    clip.samples = synthesize_wave(freq, duration, waveform, clip.sample_rate, clip.channels, 0.45);
+    clip.start_time = std::max(0.0, start_time);
+    clip.volume = std::max(0.0, volume);
+    if (!clip.samples.empty()) audio_.push_back(std::move(clip));
+    return *this;
+}
+
+Scene& Scene::clear_audio() {
+    audio_.clear();
+    return *this;
+}
+
+double Scene::audio_duration() const { return audio_mix_duration(audio_); }
+
+bool Scene::render_audio(const std::string& path) const {
+    if (audio_.empty()) return false;
+    const std::vector<float> mixed = mix_audio(audio_, 44100, 2);
+    if (mixed.empty()) return false;
+    return write_wav(path, mixed, 44100, 2);
+}
+
+Scene& Scene::set_key_callback(KeyCallback cb) {
+    key_callback_ = std::move(cb);
+    return *this;
+}
+
+Scene& Scene::set_mouse_callback(MouseCallback cb) {
+    mouse_callback_ = std::move(cb);
+    return *this;
 }
 
 void Scene::settle() {
@@ -353,20 +479,35 @@ bool Scene::render_frame(const std::string& path, double time) {
     return canvas_.save_png(path);
 }
 
-bool Scene::render_frames(const std::string& dir) {
+bool Scene::render_frames(const std::string& dir, bool resume) {
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+    const std::filesystem::path dir_path = std::filesystem::u8path(dir);
+    std::filesystem::create_directories(dir_path, ec);
 
     const int frames = std::max(1, static_cast<int>(std::ceil(duration() * fps_)));
     const auto t0 = std::chrono::steady_clock::now();
     const int step = std::max(1, frames / 20);
     print_progress("Rendering", 0, frames, 0.0);
     for (int i = 0; i < frames; ++i) {
-        const double t = static_cast<double>(i) / static_cast<double>(fps_);
-        render_current_frame(t);
         char name[64];
         std::snprintf(name, sizeof(name), "frame_%05d.png", i);
-        if (!canvas_.save_png((std::filesystem::u8path(dir) / name).string())) {
+        const std::filesystem::path frame_path = dir_path / name;
+        if (resume) {
+            std::error_code fec;
+            if (std::filesystem::exists(frame_path, fec) &&
+                std::filesystem::file_size(frame_path, fec) > 0) {
+                if ((i + 1) % step == 0 || i + 1 == frames) {
+                    const double el = std::chrono::duration<double>(
+                                          std::chrono::steady_clock::now() - t0)
+                                          .count();
+                    print_progress("Rendering", i + 1, frames, el);
+                }
+                continue;
+            }
+        }
+        const double t = static_cast<double>(i) / static_cast<double>(fps_);
+        render_current_frame(t);
+        if (!canvas_.save_png(frame_path.string())) {
             if (!quiet_output()) std::printf("\n");
             return false;
         }
@@ -407,7 +548,31 @@ bool Scene::render(const std::string& path) {
                 print_progress("Encoding", i + 1, frames, elapsed());
             }
         }
-        const bool ok = png::write_apng(path, idats, canvas_.width(), canvas_.height(), 1, fps_);
+        const bool ok = png::write_apng(path, idats, canvas_.width(), canvas_.height(), 1, fps_,
+                                        canvas_.transparent());
+        if (!quiet_output()) {
+            std::printf("\nFile ready at '%s'  (%.2f s)\n", path.c_str(), elapsed());
+            std::fflush(stdout);
+        }
+        return ok;
+    }
+
+    // GIF：自研 LZW 编码（6×6×6 固定调色板 + 循环）
+    if (ext == ".gif") {
+        std::vector<std::vector<std::uint8_t>> frames_rgba;
+        frames_rgba.reserve(static_cast<std::size_t>(frames));
+        const int step = std::max(1, frames / 20);
+        print_progress("Encoding", 0, frames, 0.0);
+        for (int i = 0; i < frames; ++i) {
+            const double t = static_cast<double>(i) / static_cast<double>(fps_);
+            render_current_frame(t);
+            frames_rgba.push_back(canvas_.pixels());
+            if ((i + 1) % step == 0 || i + 1 == frames) {
+                print_progress("Encoding", i + 1, frames, elapsed());
+            }
+        }
+        const bool ok = gif::write_gif(path, frames_rgba, canvas_.width(), canvas_.height(),
+                                       static_cast<double>(fps_));
         if (!quiet_output()) {
             std::printf("\nFile ready at '%s'  (%.2f s)\n", path.c_str(), elapsed());
             std::fflush(stdout);
@@ -430,9 +595,9 @@ bool Scene::render(const std::string& path) {
     const std::filesystem::path base = std::filesystem::u8path(path);
     const std::filesystem::path frames_dir =
         base.parent_path() / (base.stem().string() + "_frames");
-    if (!render_frames(frames_dir.string())) return false;
+    if (!render_frames(frames_dir.string(), resume_frames_)) return false;
 
-    // MP4：交给 ffmpeg 编码（方案 §1.2 的渲染导出层）
+    // MP4 / WebM：交给 ffmpeg 编码（方案 §1.2 的渲染导出层）；有音轨时二次混流
     if (ext == ".mp4" || ext == ".webm") {
         const char* env_ffmpeg = std::getenv("MATHANIM_FFMPEG");
         const std::string ffmpeg = env_ffmpeg ? native_path(env_ffmpeg) : "ffmpeg";
@@ -442,11 +607,32 @@ bool Scene::render(const std::string& path) {
 #else
         const std::string pattern = frames_dir.string() + "/frame_%05d.png";
 #endif
+        const bool with_audio = !audio_.empty();
+        const std::filesystem::path video_path =
+            with_audio ? frames_dir / (std::string("video_noaudio") + ext)
+                       : std::filesystem::u8path(path);
+        const std::string video_u8 = video_path.u8string();
         const std::string args = "-y -hide_banner -loglevel error -framerate " +
                                  std::to_string(fps_) + " -i \"" + pattern +
                                  "\" -c:v " + codec + " -pix_fmt yuv420p -crf 18 \"" +
-                                 native_path(path) + "\"";
-        const bool ok = run_external(ffmpeg, args);
+                                 native_path(video_u8) + "\"";
+        bool ok = run_external(ffmpeg, args);
+        if (ok && with_audio) {
+            const std::filesystem::path wav_path = frames_dir / "audio.wav";
+            if (!render_audio(wav_path.u8string())) {
+                ok = false;
+            } else {
+                const std::string acodec = (ext == ".webm") ? "libopus" : "aac";
+                const std::string args2 = "-y -hide_banner -loglevel error -i \"" +
+                                          native_path(video_u8) + "\" -i \"" +
+                                          native_path(wav_path.u8string()) +
+                                          "\" -c:v copy -c:a " + acodec +
+                                          " -b:a 192k -shortest \"" + native_path(path) + "\"";
+                ok = run_external(ffmpeg, args2);
+                std::error_code rec;
+                std::filesystem::remove(video_path, rec);
+            }
+        }
         if (ok && !quiet_output()) {
             std::printf("File ready at '%s'  (%dx%d, %d frames, %.2f s)\n", path.c_str(),
                         canvas_.width(), canvas_.height(), frames, elapsed());
@@ -455,6 +641,11 @@ bool Scene::render(const std::string& path) {
         return ok;
     }
 
+    // 未知扩展名：帧序列已写出，返回成功
+    if (!quiet_output()) {
+        std::printf("Frames written to '%s'  (%d frames, %.2f s)\n", frames_dir.u8string().c_str(),
+                    frames, elapsed());
+    }
     return true;
 }
 
