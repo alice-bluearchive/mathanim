@@ -1,7 +1,7 @@
 # 云端 Linux 代理提示词（构建 / 测试 / 打包 / 发布）
 
-> 适用对象：在 Linux 云主机或云端代理中拉取 `mathanim` 仓库后，完成构建验证并发布 Linux 安装包。
-> 当前版本 v0.1.0；产物应为 `dist/mathanim-0.1.0-linux-x86_64.tar.gz` 与 `dist/mathanim_0.1.0_amd64.deb`。
+> 适用对象：已有 `mathanim` 仓库的 Linux 云端代理；**第一步必须先同步到最新提交 `1ade500`**（旧工作区还没有本轮新增代码）。
+> 当前版本 v0.1.0；目标产物：含本轮全部新增能力的 `dist/mathanim-0.1.0-linux-x86_64.tar.gz` 与 `dist/mathanim_0.1.0_amd64.deb`。
 
 ## 0. 环境依赖
 
@@ -17,19 +17,37 @@ cmake --version && g++ --version
 
 可选：`dpkg-dev`（DEB 打包一般由 CPack 调 `dpkg-deb`，确保已安装）、`rpm`（不打包 RPM 时可忽略）。
 
-## 1. 拉取代码
+## 1. 先更新仓库到最新提交（关键！）
+
+你本地的仓库**可能还是旧版**，务必先同步并确认 HEAD 为 `1ade500`（或更新）：
+
+```bash
+cd mathanim                                  # 或你已有的仓库路径
+git fetch origin
+git status -sb                               # 先看有没有本地未提交改动
+git pull --rebase origin main                # 有本地改动先 stash，避免冲突
+git log --oneline -5
+git rev-parse HEAD                           # 应等于 1ade500... 或更新的提交
+```
+
+必须确认以下文件存在（它们是本轮新增，缺任一即说明没更新到位）：
+
+```bash
+ls -l docs/status_report.md docs/linux_cloud_prompt.md \
+      examples/new_features.cpp tests/test_new_features.cpp \
+      src/capi.cpp src/svg.cpp src/gif.cpp src/audio.cpp src/preview.cpp \
+      python/mathanim/__init__.py include/mathanim/capi.h
+```
+
+> 若 `git fetch` 报 403 / 认证失败：检查远端权限或临时改用 HTTPS token；
+> 若 SSH 网络不通：`git remote set-url origin ssh://git@ssh.github.com:443/alice-bluearchive/mathanim.git`。
+> **不要**在旧代码上构建打包，否则产出的 Linux 包会缺 Bézier/PNG 解码/SVG/音频/分屏/GIF/C ABI/Python 绑定。
+
+若仓库尚未存在：
 
 ```bash
 git clone https://github.com/alice-bluearchive/mathanim.git
 cd mathanim
-git log --oneline -5
-```
-
-如果仓库已存在：
-
-```bash
-git fetch origin
-git reset --hard origin/main      # 仅云端临时构建目录可这样做；有本地改动请先 stash
 ```
 
 ## 2. 配置、构建、测试（必须全绿）
@@ -82,15 +100,17 @@ sha256sum dist/mathanim-0.1.0-linux-x86_64.tar.gz dist/mathanim_0.1.0_amd64.deb
 
 ## 5. 发布到 GitHub Release（v0.1.0）
 
-优先使用 `gh` CLI（需 `GH_TOKEN` 或已登录，具备 `repo` 写权限）：
+优先使用 `gh` CLI（需 `GH_TOKEN` 或已登录，具备 `repo` 写权限）。
+**云端只上传刚生成的 Linux 两个包**；Windows MSI 由本地维护者另行上传，云端没有该文件：
 
 ```bash
+sha256sum dist/mathanim-0.1.0-linux-x86_64.tar.gz \
+          dist/mathanim_0.1.0_amd64.deb > dist/SHA256SUMS.linux
 gh release view v0.1.0 || gh release create v0.1.0 --title "mathanim v0.1.0" --notes "Linux + Windows packages"
 gh release upload v0.1.0 \
   dist/mathanim-0.1.0-linux-x86_64.tar.gz \
   dist/mathanim_0.1.0_amd64.deb \
-  dist/mathanim-0.1.0-win64.msi \
-  dist/SHA256SUMS \
+  dist/SHA256SUMS.linux \
   --clobber
 ```
 
@@ -101,7 +121,7 @@ curl -s -H "Authorization: Bearer $GH_TOKEN" \
   https://api.github.com/repos/alice-bluearchive/mathanim/releases/tags/v0.1.0
 # 2) 逐个上传资产（upload_url 去掉 {?name,label} 模板，追加 ?name=文件名）
 for f in dist/mathanim-0.1.0-linux-x86_64.tar.gz dist/mathanim_0.1.0_amd64.deb \
-         dist/mathanim-0.1.0-win64.msi dist/SHA256SUMS; do
+         dist/SHA256SUMS.linux; do
   curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" \
        -H "Content-Type: application/octet-stream" \
        --data-binary @"$f" \
@@ -123,7 +143,7 @@ git push origin main
 ## 6. 回传验收清单
 
 请把以下结果写进最终回复：
-1. `git log --oneline -3` 与当前 commit hash；
+1. `git rev-parse HEAD` 与 `git log --oneline -3`（确认至少到 `1ade500`，不是旧提交）；
 2. `ctest` 末尾的 `100% tests passed, 0 tests failed out of 6`；
 3. `ls -lh dist/` 与 `sha256sum` 输出；
 4. `dpkg-deb -I` 摘要（Package / Version / Architecture / Installed-Size）；
