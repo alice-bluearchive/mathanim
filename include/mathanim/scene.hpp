@@ -61,6 +61,8 @@ public:
     const std::shared_ptr<Camera>& camera() const { return camera_; }
     /// 设置初始镜头（同时刷新相机快照；之后的镜头运动请用动画）
     Scene& set_camera(const Vec2& center, float world_width);
+    /// 镜头聚焦到目标包围盒 + buff（FocusOn 的便捷调用；aspect 取画布宽高比）
+    Scene& focus_on(MobjectPtr target, float buff = 0.5f, double duration = 1.0);
 
     // ---- 3D 相机（场景级；场景内所有 Object3D 共享同一视角）----
     /// 设置 3D 相机朝向（yaw 方位角 / pitch 仰角，单位度）。立即作用于场景内所有 3D 对象，
@@ -167,7 +169,7 @@ public:
     const Renderer& renderer() const { return renderer_; }
 
 private:
-    void restore() const;
+    void restore();
     void ensure_in_scene(MobjectPtr m);
     void register_animation(const std::shared_ptr<Animation>& ptr);
     /// 把相机状态应用到画布视口（每帧渲染前调用）
@@ -187,6 +189,14 @@ private:
     void bind_animation_view(const std::shared_ptr<Animation>& ptr);
     /// 把场景视角同步到场景内所有 3D 对象（每帧时间轴推进之后调用）
     void sync_view3d();
+
+protected:
+    /// 每帧公共流程：恢复快照 → 推进时间轴 → 同步视角 → updater → 相机 → 清屏 → 绘制 → 叠加层
+    void render_current_frame(double t);
+    /// 主画面画完后的叠加层钩子（ZoomedScene 用它画放大取景框；默认空）
+    virtual void draw_overlays() {}
+    /// restore() 末尾回调：派生场景可在这里还原额外相机状态（ZoomedScene 的取景相机）
+    virtual void restore_extra() {}
 
     int fps_{60};
     Color background_{BLACK};
@@ -222,6 +232,84 @@ public:
     ThreeDScene& set_camera_orientation(const View3D& view);
     /// 动画：把场景 3D 视角从当前角度转到 (yaw_deg, pitch_deg)
     ThreeDScene& move_camera(float yaw_deg, float pitch_deg, double duration = 1.0);
+};
+
+// ---------------------------------------------------------------------------
+// MovingCameraScene：可移动 2D 相机场景（Manim MovingCameraScene）
+//
+// 相机本来就能用 Shift / ScaleTo / CameraTo 驱动；这里提供 Manim 风格的入口：
+//   auto cam = scene.get_moving_camera();
+//   scene.move_camera({1.5f, 0.5f}, 7.0f, 1.2);   // CameraTo 同时平移 + 缩放
+//   scene.focus_on(formula, 0.6f, 1.2);            // 聚焦到目标包围盒
+// ---------------------------------------------------------------------------
+class MATHANIM_API MovingCameraScene : public Scene {
+public:
+    explicit MovingCameraScene(int width = 1280, int height = 720, int fps = 60);
+
+    /// 可移动相机（与 Scene::camera() 是同一个对象）
+    std::shared_ptr<Camera> get_moving_camera() const { return camera(); }
+    /// 镜头平移 + 缩放动画（等价于 CameraTo(get_moving_camera(), ...)）
+    MovingCameraScene& move_camera(const Vec2& center, float world_width, double duration = 1.0);
+    /// 镜头对准目标包围盒 + buff（等价于 FocusOn）
+    MovingCameraScene& focus_on(MobjectPtr target, float buff = 0.5f, double duration = 1.0);
+    /// 回到默认镜头（中心原点、可视宽 14）
+    MovingCameraScene& reset_camera();
+};
+
+// ---------------------------------------------------------------------------
+// ZoomedScene：局部放大取景框（Manim ZoomedScene）
+//
+// 主画面每帧画完后，在角落叠加一个放大取景框：用 zoomed_camera 重新投影场景对象，
+// 渲染到独立小画布（自动裁剪在框内，不会溢出屏幕），再 blit 回主画布并描边。
+//
+//   ZoomedScene scene(1280, 720, 60);
+//   scene.add(circle, formula);
+//   scene.activate_zooming();                       // 默认放大 2.5 倍，右上角取景
+//   scene.move_zoomed_camera({1.0f, 0.5f}, 4.2f, 1.5);  // 取景框在场景里移动
+// ---------------------------------------------------------------------------
+class MATHANIM_API ZoomedScene : public Scene {
+public:
+    explicit ZoomedScene(int width = 1280, int height = 720, int fps = 60);
+
+    std::shared_ptr<Camera> get_zoomed_camera() const { return zoomed_camera_; }
+    float zoom_factor() const { return zoom_factor_; }
+    /// 放大倍率（放大框内像素/单位 ÷ 主画面像素/单位；默认 2.5 倍）
+    ZoomedScene& set_zoom_factor(float factor);
+    /// 自定义放大窗口（像素坐标：x,y 为左上角，w,h 为宽高；越界自动裁剪到画布内）
+    ZoomedScene& set_zoom_window(int x, int y, int w, int h);
+    /// 取景框边框（width_px <= 0 不画边框）
+    ZoomedScene& set_zoom_border(const Color& color, float width_px = 3.0f);
+    /// 开启 / 关闭放大取景框（开启时把取景相机同步到主相机中心，并按窗口与倍率算可视宽度）
+    ZoomedScene& activate_zooming(bool activate = true);
+    ZoomedScene& deactivate_zooming() { return activate_zooming(false); }
+    bool zooming_active() const { return zooming_active_; }
+    /// 直接设置取景相机位置与可视宽度（world_width <= 0 保持当前宽度）；作为初始取景位置
+    ZoomedScene& set_zoomed_camera(const Vec2& center, float world_width = 0.0f);
+    /// 动画驱动放大取景相机（未激活时会先激活）
+    ZoomedScene& move_zoomed_camera(const Vec2& center, float world_width,
+                                   double duration = 1.0);
+
+protected:
+    void draw_overlays() override;
+    void restore_extra() override;
+
+private:
+    /// 计算当前放大窗口（像素坐标，已裁剪到画布内）
+    void compute_zoom_window(int& wx, int& wy, int& ww, int& wh) const;
+    /// 按主相机当前位置 / 主画面宽度、窗口占比与 zoom_factor_ 重置取景相机
+    void sync_zoomed_camera();
+
+    std::shared_ptr<Camera> zoomed_camera_;
+    std::shared_ptr<Mobject> zoomed_snapshot_;  ///< 取景相机初始快照（确定性渲染）
+    float zoom_factor_{2.5f};
+    bool zooming_active_{false};
+    bool window_custom_{false};
+    int win_x_{0};
+    int win_y_{0};
+    int win_w_{0};
+    int win_h_{0};
+    Color border_color_{WHITE};
+    float border_width_{3.0f};
 };
 
 }  // namespace mathanim

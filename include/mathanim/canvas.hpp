@@ -45,6 +45,11 @@ public:
     /// 画一个对象（含子对象）
     void draw_mobject(const Mobject& m);
 
+    /// 把另一张同格式画布的像素块贴到本画布像素坐标 (dst_x, dst_y)（RGBA 覆盖，越界裁剪）
+    void blit(const Canvas& src, int dst_x, int dst_y);
+    /// 像素坐标矩形边框（用于取景框 / 分屏分隔线；按 color.a 混合）
+    void stroke_rect_px(int x0, int y0, int x1, int y1, float thickness, const Color& color);
+
     /// 导出 PNG
     bool save_png(const std::string& path) const;
     std::vector<std::uint8_t> to_png_bytes() const;

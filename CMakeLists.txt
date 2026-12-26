@@ -215,6 +215,9 @@ if(MATHANIM_BUILD_EXAMPLES)
 
     add_executable(scene3d examples/scene3d.cpp)
     target_link_libraries(scene3d PRIVATE mathanim_static)
+
+    add_executable(motion_and_zoom examples/motion_and_zoom.cpp)
+    target_link_libraries(motion_and_zoom PRIVATE mathanim_static)
 endif()
 
 if(MATHANIM_BUILD_TESTS)

@@ -68,4 +68,34 @@ private:
     std::shared_ptr<Mobject> start_snapshot_;
 };
 
+/// 镜头聚焦（Manim FocusOn）：把相机中心移到目标包围盒中心、画面宽度缩到恰好装下
+/// 目标包围盒 + 两侧 buff（按视口宽高比 aspect = width/height 同时容纳高度）。
+/// 画面宽度按等比插值，和 CameraTo 一致。
+///
+///   scene.play(FocusOn(scene.camera(), formula, 0.6f, 1.2));  // 或 scene.focus_on(formula)
+///
+/// 作为 Animation 子类，可以直接塞进 Succession / AnimationGroup。
+class MATHANIM_API FocusOn : public Animation {
+public:
+    FocusOn(MobjectPtr camera, MobjectPtr target, float buff = 0.5f, double duration = 1.0,
+            float aspect = 16.0f / 9.0f);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+
+    Vec2 focus_center() const { return target_center_; }
+    float focus_world_width() const { return target_width_; }
+
+private:
+    MobjectPtr focus_target_;
+    float buff_{0.5f};
+    float aspect_{16.0f / 9.0f};
+    std::shared_ptr<Mobject> start_snapshot_;
+    Vec2 start_center_{0.0f, 0.0f};
+    float start_width_{14.0f};
+    Vec2 target_center_{0.0f, 0.0f};
+    float target_width_{14.0f};
+    bool has_target_{false};
+};
+
 }  // namespace mathanim

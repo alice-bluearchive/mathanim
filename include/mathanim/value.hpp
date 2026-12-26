@@ -112,4 +112,36 @@ private:
 /// Manim 对照：`ChangeDecimalToValue`
 using ChangeDecimalToValue = ChangeNumericValue;
 
+/// ManimGL 对照：CountInFrom —— 数值从 start_value "数"到目标当前值。
+///
+/// 和 ChangeNumericValue 的区别是方向：ChangeNumericValue 是"从当前值到目标"，
+/// CountInFrom 是"从指定起点数到当前值"（先把目标重置到 start_value 再动画）。
+/// 目标可以是 ValueTracker（数值）或 DecimalNumber / Integer（显示文字同步刷新）。
+///
+///   auto tracker = std::make_shared<ValueTracker>(12.0);
+///   scene.play(CountInFrom(tracker, 0.0, 1.0));    // 0 → 12
+///   auto n = std::make_shared<Integer>(10);
+///   scene.play(CountInFrom(n, 3.0, 0.8));          // 3 → 10，文字逐帧刷新
+class MATHANIM_API CountInFrom : public Animation {
+public:
+    CountInFrom(std::shared_ptr<ValueTracker> tracker, double start_value = 0.0,
+                double duration = 1.0);
+    CountInFrom(std::shared_ptr<DecimalNumber> number, double start_value = 0.0,
+                double duration = 1.0);
+
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+    bool defines_prestate() const override { return true; }
+
+    double start_value() const { return start_; }
+    double target_value() const { return end_; }
+
+private:
+    std::shared_ptr<ValueTracker> tracker_;
+    std::shared_ptr<DecimalNumber> number_;
+    double start_{0.0};
+    double end_{0.0};
+};
+
 }  // namespace mathanim

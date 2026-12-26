@@ -477,7 +477,7 @@ void test_matching_tex() {
 void test_manim_syntax() {
     std::printf("[manim syntax]\n");
     // 别名与 Manim 一致
-    static_assert(std::is_same_v<Write, Create>);
+    static_assert(!std::is_same_v<Write, Create>);  // Write 已是独立的逐字形写出动画
     static_assert(std::is_same_v<ShowCreation, Create>);
     static_assert(std::is_same_v<TransformMatchingShapes, Transform>);
 

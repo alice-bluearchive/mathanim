@@ -156,4 +156,41 @@ void ChangeNumericValue::interpolate(double alpha) {
     tracker_->set_value(from_ + (target_ - from_) * a);
 }
 
+// ---------------------------------------------------------------------------
+// CountInFrom：从 start 数到目标当前值（ValueTracker / DecimalNumber）
+// ---------------------------------------------------------------------------
+CountInFrom::CountInFrom(std::shared_ptr<ValueTracker> tracker, double start_value,
+                         double duration)
+    : Animation(tracker, duration), tracker_(std::move(tracker)), start_(start_value) {
+    recapture_start();
+}
+
+CountInFrom::CountInFrom(std::shared_ptr<DecimalNumber> number, double start_value,
+                         double duration)
+    : Animation(number, duration), number_(std::move(number)), start_(start_value) {
+    recapture_start();
+}
+
+std::shared_ptr<Animation> CountInFrom::clone() const {
+    return std::make_shared<CountInFrom>(*this);
+}
+
+void CountInFrom::recapture_start() {
+    if (tracker_) {
+        end_ = tracker_->get_value();
+    } else if (number_) {
+        end_ = number_->get_value();
+    }
+}
+
+void CountInFrom::interpolate(double alpha) {
+    const double a = std::clamp(alpha, 0.0, 1.0);
+    const double v = start_ + (end_ - start_) * a;
+    if (tracker_) {
+        tracker_->set_value(v);
+    } else if (number_) {
+        number_->set_value(v);
+    }
+}
+
 }  // namespace mathanim

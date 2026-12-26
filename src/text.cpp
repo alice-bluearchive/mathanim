@@ -2288,21 +2288,22 @@ void Text::rebuild() {
     set_fill_contours({});
 }
 
-/// 按 draw_progress 决定显示多少字形 —— Create 动画的"逐字写出"效果
+/// 按绘制区间 [draw_start, draw_progress] 决定显示多少字形 —— Create / Write 的"逐字写出"效果
 std::vector<ContourGroup> Text::fill_groups() const {
     if (glyph_slots_.empty()) return groups_;
-    const float progress = draw_progress();
-    if (progress >= 0.999f) return groups_;
+    const float lo = std::clamp(draw_start_, 0.0f, 1.0f);
+    const float hi = std::clamp(draw_progress(), 0.0f, 1.0f);
+    if (lo <= 1e-4f && hi >= 0.999f) return groups_;
 
     const std::size_t total = glyph_slots_.size();
-    std::size_t visible = static_cast<std::size_t>(
-        std::ceil(static_cast<float>(total) * std::clamp(progress, 0.0f, 1.0f)));
+    std::size_t first = static_cast<std::size_t>(std::floor(static_cast<float>(total) * lo));
+    std::size_t last = static_cast<std::size_t>(std::ceil(static_cast<float>(total) * hi));
+    if (last > total) last = total;
+    if (first > last) first = last;
 
     std::vector<ContourGroup> out;
-    out.reserve(visible);
-    for (std::size_t i = 0; i < visible && i < total; ++i) {
-        out.push_back(groups_[glyph_slots_[i]]);
-    }
+    out.reserve(last - first);
+    for (std::size_t i = first; i < last; ++i) out.push_back(groups_[glyph_slots_[i]]);
     return out;
 }
 
@@ -2432,20 +2433,23 @@ MathText& MathText::set_alignment(TextAlign align) {
     return *this;
 }
 
-/// MathText 的"逐段写出"：按轮廓组数量比例显示
+/// MathText 的"逐段写出"：按绘制区间 [draw_start, draw_progress] 切出轮廓组
 /// （数学排版里每组基本对应一个符号/分数线，所以效果接近逐符号写出）
 std::vector<ContourGroup> MathText::fill_groups() const {
     if (groups_.empty()) return groups_;
-    const float progress = draw_progress();
-    if (progress >= 0.999f) return groups_;
+    const float lo = std::clamp(draw_start_, 0.0f, 1.0f);
+    const float hi = std::clamp(draw_progress(), 0.0f, 1.0f);
+    if (lo <= 1e-4f && hi >= 0.999f) return groups_;
 
     const std::size_t total = groups_.size();
-    std::size_t visible = static_cast<std::size_t>(
-        std::ceil(static_cast<float>(total) * std::clamp(progress, 0.0f, 1.0f)));
+    std::size_t first = static_cast<std::size_t>(std::floor(static_cast<float>(total) * lo));
+    std::size_t last = static_cast<std::size_t>(std::ceil(static_cast<float>(total) * hi));
+    if (last > total) last = total;
+    if (first > last) first = last;
 
     std::vector<ContourGroup> out;
-    out.reserve(visible);
-    for (std::size_t i = 0; i < visible && i < total; ++i) out.push_back(groups_[i]);
+    out.reserve(last - first);
+    for (std::size_t i = first; i < last; ++i) out.push_back(groups_[i]);
     return out;
 }
 

@@ -123,6 +123,7 @@ void Mobject::blend(const Mobject& a, const Mobject& b, float alpha) {
     stroke_color_ = lerp_color(a.stroke_color_, b.stroke_color_, alpha);
     filled_ = (alpha < 0.5f) ? a.filled_ : b.filled_;
     draw_progress_ = lerp(a.draw_progress_, b.draw_progress_, alpha);
+    draw_start_ = lerp(a.draw_start_, b.draw_start_, alpha);
 }
 
 void Mobject::copy_state_from(const Mobject& other) {
@@ -135,6 +136,7 @@ void Mobject::copy_state_from(const Mobject& other) {
     stroke_width_ = other.stroke_width_;
     stroke_color_ = other.stroke_color_;
     draw_progress_ = other.draw_progress_;
+    draw_start_ = other.draw_start_;
     points_ = other.points_;
     extra_paths_ = other.extra_paths_;
     fill_contours_ = other.fill_contours_;
@@ -208,7 +210,17 @@ Mobject& Mobject::set_alignment(TextAlign align) {
 }
 
 Mobject& Mobject::set_draw_progress(float p) {
+    draw_start_ = 0.0f;
     draw_progress_ = std::clamp(p, 0.0f, 1.0f);
+    return *this;
+}
+
+Mobject& Mobject::set_draw_range(float start, float end) {
+    float a = std::clamp(start, 0.0f, 1.0f);
+    float b = std::clamp(end, 0.0f, 1.0f);
+    if (a > b) std::swap(a, b);
+    draw_start_ = a;
+    draw_progress_ = b;
     return *this;
 }
 

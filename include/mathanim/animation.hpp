@@ -102,9 +102,104 @@ private:
     float base_opacity_{1.0f};
 };
 
-/// Manim 对照：`Write`（文字 / 公式写出）、`ShowCreation`（旧名）
-using Write = Create;
+/// Manim 对照：`ShowCreation`（旧名）
 using ShowCreation = Create;
+
+/// 真正的写出（Manim Write）：
+///   * Text / MathText：按字形（glyph_slots_ / 轮廓组）逐字显现，不整体淡入；
+///   * 普通 PathMobject（圆 / 线 / 多边形…）：退化为 Create —— 沿路径逐渐画出。
+/// 两种情况下 t=0 完全不可见、t=1 完整显示。
+class MATHANIM_API Write : public Animation {
+public:
+    explicit Write(MobjectPtr target, double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void interpolate(double alpha) override;
+    bool defines_prestate() const override { return true; }
+    /// 目标是否为文字对象（逐字形显现而不是沿路径画）
+    bool per_glyph() const { return per_glyph_; }
+
+private:
+    float base_opacity_{1.0f};
+    bool per_glyph_{false};
+};
+
+/// Manim 对照：`ShowPartial` —— 只显示路径/文字组中弧长区间 [t1, t2] 的一段。
+/// 区间内的部分按描边画出（不填充），适合展示"圆的一小段弧 / 公式的后半段"。
+class MATHANIM_API ShowPartial : public Animation {
+public:
+    ShowPartial(MobjectPtr target, float t1, float t2, double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+    bool defines_prestate() const override { return true; }
+
+    float from_progress() const { return t1_; }
+    float to_progress() const { return t2_; }
+
+private:
+    float t1_{0.0f};
+    float t2_{1.0f};
+    float base_opacity_{1.0f};
+};
+
+/// Manim 对照：`ShowPassingFlash` —— 一段窗口 [alpha - time_width, alpha] 沿路径滑过，
+/// 头尾淡入淡出（动画结束完全消失）。
+class MATHANIM_API ShowPassingFlash : public Animation {
+public:
+    explicit ShowPassingFlash(MobjectPtr target, float time_width = 0.1f,
+                              double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+    bool defines_prestate() const override { return true; }
+    float time_width() const { return time_width_; }
+
+private:
+    float time_width_{0.1f};
+    float base_opacity_{1.0f};
+};
+
+/// Manim 对照：`UpdateFromAlphaFunc` —— 每帧把缓动后的进度 alpha ∈ [0,1] 交给回调，
+/// 在回调里原地修改对象（位置 / 颜色 / 参数…）。
+/// 声明式时间轴下等价于"每帧重算"，幂等可复现，不需要额外挂 updater。
+class MATHANIM_API UpdateFromAlphaFunc : public Animation {
+public:
+    using UpdateFn = std::function<void(Mobject&, float)>;
+    UpdateFromAlphaFunc(MobjectPtr target, UpdateFn fn, double duration = 1.0);
+    std::shared_ptr<Animation> clone() const override;
+    void interpolate(double alpha) override;
+
+private:
+    UpdateFn fn_;
+};
+
+/// Manim 对照：`always_redraw` 的常驻更新器版本 —— 用场景绝对时间 t 每帧回调，
+/// 永不自动移除（需要清除请对目标对象调用 clear_updaters()）。
+class MATHANIM_API AlwaysRedraw : public Animation {
+public:
+    using UpdateFn = std::function<void(Mobject&, double)>;
+    explicit AlwaysRedraw(MobjectPtr target, UpdateFn fn, double duration = 0.0);
+    std::shared_ptr<Animation> clone() const override;
+    void recapture_start() override;
+    void interpolate(double alpha) override;
+
+private:
+    UpdateFn fn_;
+    bool installed_{false};
+};
+
+/// Manim 对照：`Restore` —— 把对象恢复到构造该动画时的状态。
+/// 默认零时长瞬时恢复；构造后对象被其它动画/更新器改动，动画开始后即可还原。
+class MATHANIM_API Restore : public Animation {
+public:
+    explicit Restore(MobjectPtr target, double duration = 0.0);
+    std::shared_ptr<Animation> clone() const override;
+    void interpolate(double alpha) override;
+    const std::shared_ptr<Mobject>& snapshot() const { return start_snapshot_; }
+
+private:
+    std::shared_ptr<Mobject> start_snapshot_;
+};
 
 class MATHANIM_API FadeIn : public Animation {
 public:

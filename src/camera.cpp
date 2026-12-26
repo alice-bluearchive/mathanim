@@ -70,4 +70,52 @@ void CameraTo::interpolate(double alpha) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// FocusOn：按目标包围盒 + buff 聚焦（同时考虑视口比例）
+// ---------------------------------------------------------------------------
+FocusOn::FocusOn(MobjectPtr camera, MobjectPtr target, float buff, double duration,
+                 float aspect)
+    : Animation(std::move(camera), duration),
+      focus_target_(std::move(target)),
+      buff_(std::max(0.0f, buff)),
+      aspect_(aspect > 1e-6f ? aspect : 16.0f / 9.0f) {
+    recapture_start();
+}
+
+std::shared_ptr<Animation> FocusOn::clone() const {
+    return std::make_shared<FocusOn>(*this);
+}
+
+void FocusOn::recapture_start() {
+    has_target_ = false;
+    if (targets_.empty() || !targets_[0]) return;
+    start_snapshot_ = targets_[0]->clone();
+    const auto* start = dynamic_cast<const Camera*>(start_snapshot_.get());
+    if (!start) return;
+    start_center_ = start->center();
+    start_width_ = start->world_width();
+    if (!focus_target_) return;
+
+    Vec2 lo{0.0f, 0.0f}, hi{0.0f, 0.0f};
+    focus_target_->world_bounds(lo, hi);
+    const float w = (hi.x - lo.x) + 2.0f * buff_;
+    const float h = (hi.y - lo.y) + 2.0f * buff_;
+    target_center_ = Vec2{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f};
+    target_width_ = std::max({1e-3f, w, h * aspect_});
+    has_target_ = true;
+}
+
+void FocusOn::interpolate(double alpha) {
+    if (!has_target_ || targets_.empty() || !targets_[0]) return;
+    auto* cam = dynamic_cast<Camera*>(targets_[0].get());
+    if (!cam) return;
+    const float a = static_cast<float>(std::clamp(alpha, 0.0, 1.0));
+    cam->move_to(Vec2{start_center_.x + (target_center_.x - start_center_.x) * a,
+                      start_center_.y + (target_center_.y - start_center_.y) * a});
+    const float w0 = start_width_ > 1e-6f ? start_width_ : 1e-6f;
+    const float w1 = target_width_ > 1e-6f ? target_width_ : w0;
+    const float w = std::exp(std::log(w0) + (std::log(w1) - std::log(w0)) * a);
+    cam->set_world_width(w);
+}
+
 }  // namespace mathanim

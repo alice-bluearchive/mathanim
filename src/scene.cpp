@@ -207,9 +207,26 @@ Scene& Scene::set_camera(const Vec2& center, float world_width) {
     return *this;
 }
 
+Scene& Scene::focus_on(MobjectPtr target, float buff, double duration) {
+    const float aspect = static_cast<float>(canvas_.width()) /
+                         static_cast<float>(std::max(1, canvas_.height()));
+    return play(FocusOn(camera_, std::move(target), buff, duration, aspect));
+}
+
 void Scene::apply_camera() {
     if (!camera_) return;
     canvas_.set_viewport(camera_->center(), camera_->world_width());
+}
+
+void Scene::render_current_frame(double t) {
+    restore();
+    timeline_.apply(t);
+    sync_view3d();
+    apply_updaters(t);
+    apply_camera();
+    canvas_.clear(background_);
+    renderer_.render(objects_, canvas_);
+    draw_overlays();
 }
 
 // ---------------------------------------------------------------------------
@@ -259,9 +276,10 @@ void Scene::ensure_in_scene(MobjectPtr m) {
 void Scene::register_animation(const std::shared_ptr<Animation>& ptr) {
     if (!ptr) return;
 
-    // 相机不是画面对象：由 apply_camera() 单独驱动，别把它加进 objects_
+    // 相机不是画面对象：由 apply_camera() 单独驱动，别把它加进 objects_。
+    // 任何 Camera（含 ZoomedScene 的取景相机）都不该进画面对象列表。
     for (const auto& t : ptr->targets()) {
-        if (t && camera_ && t.get() == camera_.get()) continue;
+        if (!t || dynamic_cast<Camera*>(t.get()) != nullptr) continue;
         ensure_in_scene(t);
     }
 
@@ -287,7 +305,7 @@ void Scene::register_animation(const std::shared_ptr<Animation>& ptr) {
 // ---------------------------------------------------------------------------
 // 渲染
 // ---------------------------------------------------------------------------
-void Scene::restore() const {
+void Scene::restore() {
     for (std::size_t i = 0; i < objects_.size() && i < snapshots_.size(); ++i) {
         objects_[i]->copy_state_from(*snapshots_[i]);
     }
@@ -296,6 +314,7 @@ void Scene::restore() const {
     if (camera_ && camera_snapshot_) camera_->copy_state_from(*camera_snapshot_);
     // 3D 视角同理：先回到初始视角，时间轴推进里的 Orbit 再把它转到 t 时刻的角度
     if (view3d_ && view3d_snapshot_) *view3d_ = *view3d_snapshot_;
+    restore_extra();
 }
 
 void Scene::apply_updaters(double t) {
@@ -330,13 +349,7 @@ void Scene::settle() {
 
 bool Scene::render_frame(const std::string& path, double time) {
     const double t = (time < 0.0) ? duration() : time;
-    restore();
-    timeline_.apply(t);
-    sync_view3d();
-    apply_updaters(t);
-    apply_camera();
-    canvas_.clear(background_);
-    renderer_.render(objects_, canvas_);
+    render_current_frame(t);
     return canvas_.save_png(path);
 }
 
@@ -350,13 +363,7 @@ bool Scene::render_frames(const std::string& dir) {
     print_progress("Rendering", 0, frames, 0.0);
     for (int i = 0; i < frames; ++i) {
         const double t = static_cast<double>(i) / static_cast<double>(fps_);
-        restore();
-        timeline_.apply(t);
-        sync_view3d();
-        apply_updaters(t);
-        apply_camera();
-        canvas_.clear(background_);
-        renderer_.render(objects_, canvas_);
+        render_current_frame(t);
         char name[64];
         std::snprintf(name, sizeof(name), "frame_%05d.png", i);
         if (!canvas_.save_png((std::filesystem::u8path(dir) / name).string())) {
@@ -394,13 +401,7 @@ bool Scene::render(const std::string& path) {
         print_progress("Encoding", 0, frames, 0.0);
         for (int i = 0; i < frames; ++i) {
             const double t = static_cast<double>(i) / static_cast<double>(fps_);
-            restore();
-            timeline_.apply(t);
-            sync_view3d();
-            apply_updaters(t);
-            apply_camera();
-            canvas_.clear(background_);
-            renderer_.render(objects_, canvas_);
+            render_current_frame(t);
             idats.push_back(canvas_.to_idat_zlib());
             if ((i + 1) % step == 0 || i + 1 == frames) {
                 print_progress("Encoding", i + 1, frames, elapsed());
@@ -476,6 +477,143 @@ ThreeDScene& ThreeDScene::move_camera(float yaw_deg, float pitch_deg, double dur
     // 空 targets 的 Orbit：只驱动场景级 3D 视角，Scene 每帧同步给所有 3D 对象
     play(Orbit({}, yaw_deg, pitch_deg, duration));
     return *this;
+}
+
+// ---------------------------------------------------------------------------
+// MovingCameraScene
+// ---------------------------------------------------------------------------
+MovingCameraScene::MovingCameraScene(int width, int height, int fps)
+    : Scene(width, height, fps) {}
+
+MovingCameraScene& MovingCameraScene::move_camera(const Vec2& center, float world_width,
+                                                  double duration) {
+    play(CameraTo(camera_, center, world_width, duration));
+    return *this;
+}
+
+MovingCameraScene& MovingCameraScene::focus_on(MobjectPtr target, float buff, double duration) {
+    const float aspect = static_cast<float>(canvas_.width()) /
+                         static_cast<float>(std::max(1, canvas_.height()));
+    play(FocusOn(camera_, std::move(target), buff, duration, aspect));
+    return *this;
+}
+
+MovingCameraScene& MovingCameraScene::reset_camera() {
+    Scene::set_camera(Vec2{0.0f, 0.0f}, camera_ ? camera_->base_width() : 14.0f);
+    return *this;
+}
+
+// ---------------------------------------------------------------------------
+// ZoomedScene
+// ---------------------------------------------------------------------------
+ZoomedScene::ZoomedScene(int width, int height, int fps) : Scene(width, height, fps) {
+    const float base = camera_ ? camera_->base_width() : 14.0f;
+    zoomed_camera_ = std::make_shared<Camera>(base);
+    zoomed_snapshot_ = zoomed_camera_->clone();
+}
+
+ZoomedScene& ZoomedScene::set_zoom_factor(float factor) {
+    zoom_factor_ = std::clamp(factor, 0.1f, 20.0f);
+    if (zooming_active_) sync_zoomed_camera();
+    return *this;
+}
+
+ZoomedScene& ZoomedScene::set_zoom_window(int x, int y, int w, int h) {
+    window_custom_ = true;
+    win_x_ = x;
+    win_y_ = y;
+    win_w_ = std::max(0, w);
+    win_h_ = std::max(0, h);
+    if (zooming_active_) sync_zoomed_camera();
+    return *this;
+}
+
+ZoomedScene& ZoomedScene::set_zoom_border(const Color& color, float width_px) {
+    border_color_ = color;
+    border_width_ = std::max(0.0f, width_px);
+    return *this;
+}
+
+void ZoomedScene::compute_zoom_window(int& wx, int& wy, int& ww, int& wh) const {
+    const int W = canvas_.width();
+    const int H = canvas_.height();
+    if (window_custom_) {
+        wx = win_x_;
+        wy = win_y_;
+        ww = win_w_;
+        wh = win_h_;
+    } else {
+        ww = std::max(8, static_cast<int>(static_cast<float>(W) * 0.28f));
+        wh = std::max(8, static_cast<int>(static_cast<float>(ww) * static_cast<float>(H) /
+                                         static_cast<float>(std::max(1, W))));
+        const int margin = std::max(4, W / 60);
+        wx = W - ww - margin;
+        wy = margin;
+    }
+    wx = std::clamp(wx, 0, std::max(0, W - 1));
+    wy = std::clamp(wy, 0, std::max(0, H - 1));
+    ww = std::min(ww, W - wx);
+    wh = std::min(wh, H - wy);
+}
+
+void ZoomedScene::sync_zoomed_camera() {
+    if (!zoomed_camera_ || !camera_) return;
+    int wx = 0, wy = 0, ww = 0, wh = 0;
+    compute_zoom_window(wx, wy, ww, wh);
+    const float W = static_cast<float>(std::max(1, canvas_.width()));
+    const float ratio = static_cast<float>(ww) / W;
+    // 放大框像素/单位 = zoom_factor × 主画面像素/单位：
+    // 框内可视世界宽度 = 主画面宽度 × (窗口占屏比) ÷ 放大倍率
+    zoomed_camera_->move_to(camera_->center());
+    zoomed_camera_->set_world_width(camera_->world_width() * ratio / zoom_factor_);
+    zoomed_snapshot_ = zoomed_camera_->clone();
+}
+
+ZoomedScene& ZoomedScene::activate_zooming(bool activate) {
+    if (activate) {
+        if (!zooming_active_) {
+            sync_zoomed_camera();
+            zooming_active_ = true;
+        }
+    } else {
+        zooming_active_ = false;
+    }
+    return *this;
+}
+
+ZoomedScene& ZoomedScene::set_zoomed_camera(const Vec2& center, float world_width) {
+    if (!zoomed_camera_) return *this;
+    zoomed_camera_->move_to(center);
+    if (world_width > 0.0f) zoomed_camera_->set_world_width(world_width);
+    zoomed_snapshot_ = zoomed_camera_->clone();
+    return *this;
+}
+
+ZoomedScene& ZoomedScene::move_zoomed_camera(const Vec2& center, float world_width,
+                                             double duration) {
+    if (!zooming_active_) activate_zooming(true);
+    play(CameraTo(zoomed_camera_, center, world_width, duration));
+    return *this;
+}
+
+void ZoomedScene::restore_extra() {
+    if (zoomed_camera_ && zoomed_snapshot_) zoomed_camera_->copy_state_from(*zoomed_snapshot_);
+}
+
+void ZoomedScene::draw_overlays() {
+    if (!zooming_active_ || !zoomed_camera_) return;
+    int wx = 0, wy = 0, ww = 0, wh = 0;
+    compute_zoom_window(wx, wy, ww, wh);
+    if (ww <= 1 || wh <= 1) return;
+
+    // 用取景相机把同一场景重画到独立小画布（放大 + 自动裁剪在框内）
+    Canvas zoom(ww, wh, background_);
+    zoom.set_viewport(zoomed_camera_->center(), zoomed_camera_->world_width());
+    renderer_.render(objects_, zoom);
+    canvas_.blit(zoom, wx, wy);
+    if (border_width_ > 0.0f) {
+        canvas_.stroke_rect_px(wx, wy, wx + ww - 1, wy + wh - 1, border_width_, border_color_);
+    }
 }
 
 }  // namespace mathanim

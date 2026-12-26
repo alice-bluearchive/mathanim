@@ -50,29 +50,42 @@ Vec2 Canvas::pixel_to_world(const Vec2& p) const {
 
 namespace {
 
-/// 取路径的前 fraction 部分（按弧长），用于"逐渐画出"的动画
-std::vector<Vec2> partial_path(const std::vector<Vec2>& points, float fraction) {
-    if (points.size() < 2 || fraction >= 1.0f) return points;
-    if (fraction <= 0.0f) return {};
+/// 取路径上弧长区间 [t0, t1]（0~1）对应的一段，用于逐渐画出 / 局部显示 / 滑过闪光
+std::vector<Vec2> partial_path_range(const std::vector<Vec2>& points, float t0, float t1) {
+    if (points.size() < 2) return {};
+    t0 = std::clamp(t0, 0.0f, 1.0f);
+    t1 = std::clamp(t1, 0.0f, 1.0f);
+    if (t1 <= t0 + 1e-6f) return {};
+    if (t0 <= 1e-6f && t1 >= 1.0f - 1e-6f) return points;
 
     float total = 0.0f;
     for (std::size_t i = 1; i < points.size(); ++i) {
         total += (points[i] - points[i - 1]).length();
     }
-    const float target = total * fraction;
+    if (total <= 1e-9f) return {};
+    const float a = total * t0;
+    const float b = total * t1;
 
     std::vector<Vec2> out;
-    out.push_back(points.front());
+    out.reserve(points.size() + 2);
     float acc = 0.0f;
     for (std::size_t i = 1; i < points.size(); ++i) {
-        const float seg = (points[i] - points[i - 1]).length();
-        if (acc + seg >= target) {
-            const float t = seg > 1e-9f ? (target - acc) / seg : 0.0f;
-            out.push_back(lerp(points[i - 1], points[i], t));
-            return out;
-        }
-        acc += seg;
-        out.push_back(points[i]);
+        const Vec2& p0 = points[i - 1];
+        const Vec2& p1 = points[i];
+        const float seg = (p1 - p0).length();
+        if (seg <= 1e-12f) continue;
+        const float s0 = acc;
+        const float s1 = acc + seg;
+        acc = s1;
+        if (s1 < a) continue;
+        if (s0 > b) break;
+        const float u0 = std::max(a, s0);
+        const float u1 = std::min(b, s1);
+        if (u1 < u0) continue;
+        const Vec2 q0 = lerp(p0, p1, (u0 - s0) / seg);
+        const Vec2 q1 = lerp(p0, p1, (u1 - s0) / seg);
+        if (out.empty() || (q0 - out.back()).length() > 1e-9f) out.push_back(q0);
+        if ((q1 - out.back()).length() > 1e-9f) out.push_back(q1);
     }
     return out;
 }
@@ -405,10 +418,12 @@ void Canvas::draw_object(const Mobject& m, const Vec2& parent_pos, float parent_
     pts.reserve(m.points().size());
     for (const Vec2& p : m.points()) pts.push_back(to_world(p));
 
-    const float progress = m.draw_progress();
-    const bool drawing = progress < 0.999f;
+    const float draw_lo = m.draw_start();
+    const float draw_hi = m.draw_progress();
+    const bool partial = draw_lo > 1e-4f || draw_hi < 0.999f;
 
     // 轮廓组（文字字形等）：每组内部 even-odd 填充，组间互不影响
+    // Text / MathText 的 fill_groups() 已按 [draw_lo, draw_hi] 切好要显示的字形
     const std::vector<ContourGroup> groups = m.fill_groups();
     if (!groups.empty()) {
         for (const auto& group : groups) {
@@ -432,18 +447,24 @@ void Canvas::draw_object(const Mobject& m, const Vec2& parent_pos, float parent_
         return;
     }
 
-    if (m.filled() && !drawing) {
+    if (m.filled() && !partial) {
         Color fill_color = m.color();
         fill_color.a = fill_color.a * opacity;
         fill_polygon(pts, fill_color);
     }
 
-    if (m.stroke_width() > 0.0f || drawing) {
+    if (m.stroke_width() > 0.0f || partial) {
         Color stroke_color = m.stroke_width() > 0.0f ? m.stroke_color() : m.color();
         stroke_color.a = stroke_color.a * opacity;
         const float stroke_w =
             m.stroke_width() > 0.0f ? m.stroke_width() : std::max(0.015f, 0.01f);
-        stroke_path(drawing ? partial_path(pts, progress) : pts, stroke_w, stroke_color, true);
+        if (partial) {
+            // 局部区间：开折线描边（避免把首尾错误连一条弦）
+            const std::vector<Vec2> sub = partial_path_range(pts, draw_lo, draw_hi);
+            if (sub.size() >= 2) stroke_path(sub, stroke_w, stroke_color, false);
+        } else {
+            stroke_path(pts, stroke_w, stroke_color, true);
+        }
     }
 
     // 附加子路径（例如箭头头部）
@@ -454,12 +475,71 @@ void Canvas::draw_object(const Mobject& m, const Vec2& parent_pos, float parent_
         if (sp.size() < 2) continue;
         Color stroke_color = m.stroke_width() > 0.0f ? m.stroke_color() : m.color();
         stroke_color.a = stroke_color.a * opacity;
-        stroke_path(sp, std::max(m.stroke_width(), 0.015f), stroke_color, false);
+        const float w = std::max(m.stroke_width(), 0.015f);
+        if (partial) {
+            const std::vector<Vec2> seg = partial_path_range(sp, draw_lo, draw_hi);
+            if (seg.size() >= 2) stroke_path(seg, w, stroke_color, false);
+        } else {
+            stroke_path(sp, w, stroke_color, false);
+        }
     }
 
     for (const auto& child : m.children()) {
         if (child) draw_object(*child, effective_pos, scale, angle, opacity);
     }
+}
+
+void Canvas::blit(const Canvas& src, int dst_x, int dst_y) {
+    if (src.width_ <= 0 || src.height_ <= 0) return;
+    for (int sy = 0; sy < src.height_; ++sy) {
+        const int dy = dst_y + sy;
+        if (dy < 0 || dy >= height_) continue;
+        const int sx0 = std::max(0, -dst_x);
+        const int sx1 = std::min(src.width_, width_ - dst_x);
+        if (sx1 <= sx0) continue;
+        const std::uint8_t* srow =
+            src.pixels_.data() + (static_cast<std::size_t>(sy) * src.width_ + sx0) * 4;
+        std::uint8_t* drow =
+            pixels_.data() + (static_cast<std::size_t>(dy) * width_ + (dst_x + sx0)) * 4;
+        std::copy(srow, srow + static_cast<std::size_t>(sx1 - sx0) * 4, drow);
+    }
+}
+
+void Canvas::stroke_rect_px(int x0, int y0, int x1, int y1, float thickness,
+                            const Color& color) {
+    if (thickness <= 0.0f) return;
+    const float a = std::clamp(color.a, 0.0f, 1.0f);
+    if (a <= 0.0f) return;
+    if (x0 > x1) std::swap(x0, x1);
+    if (y0 > y1) std::swap(y0, y1);
+    const int t = std::max(1, static_cast<int>(std::lround(thickness)));
+    const float cr = std::clamp(color.r, 0.0f, 1.0f) * 255.0f;
+    const float cg = std::clamp(color.g, 0.0f, 1.0f) * 255.0f;
+    const float cb = std::clamp(color.b, 0.0f, 1.0f) * 255.0f;
+    const float inv = 1.0f - a;
+
+    auto blend_rect = [&](int rx0, int ry0, int rx1, int ry1) {
+        rx0 = std::max(rx0, 0);
+        ry0 = std::max(ry0, 0);
+        rx1 = std::min(rx1, width_ - 1);
+        ry1 = std::min(ry1, height_ - 1);
+        for (int y = ry0; y <= ry1; ++y) {
+            for (int x = rx0; x <= rx1; ++x) {
+                const std::size_t idx = (static_cast<std::size_t>(y) * width_ + x) * 4;
+                pixels_[idx + 0] = static_cast<std::uint8_t>(
+                    std::clamp(cr * a + pixels_[idx + 0] * inv, 0.0f, 255.0f));
+                pixels_[idx + 1] = static_cast<std::uint8_t>(
+                    std::clamp(cg * a + pixels_[idx + 1] * inv, 0.0f, 255.0f));
+                pixels_[idx + 2] = static_cast<std::uint8_t>(
+                    std::clamp(cb * a + pixels_[idx + 2] * inv, 0.0f, 255.0f));
+                pixels_[idx + 3] = 255;
+            }
+        }
+    };
+    blend_rect(x0, y0, x1, y0 + t - 1);
+    blend_rect(x0, y1 - t + 1, x1, y1);
+    blend_rect(x0, y0, x0 + t - 1, y1);
+    blend_rect(x1 - t + 1, y0, x1, y1);
 }
 
 std::vector<std::uint8_t> Canvas::to_png_bytes() const {

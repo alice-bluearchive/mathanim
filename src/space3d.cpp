@@ -525,6 +525,7 @@ void Surface3D::copy_state_from(const Mobject& other) {
     stroke_width_ = s->stroke_width_;
     stroke_color_ = s->stroke_color_;
     draw_progress_ = s->draw_progress_;
+    draw_start_ = s->draw_start_;
 
     f_ = s->f_;
     u0_ = s->u0_;
@@ -796,6 +797,7 @@ void Polyhedron3D::copy_state_from(const Mobject& other) {
     stroke_width_ = p->stroke_width_;
     stroke_color_ = p->stroke_color_;
     draw_progress_ = p->draw_progress_;
+    draw_start_ = p->draw_start_;
 
     verts_ = p->verts_;
     face_ids_ = p->face_ids_;

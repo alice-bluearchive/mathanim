@@ -24,8 +24,9 @@
 | 5 · 导出与发布 | PNG 帧序列、APNG（库内建）、MP4（交给 ffmpeg）、install + `find_package`、README | ✅ 完成 |
 | 5 · 3D 场景化 | `ThreeDScene` + `Scene::set_camera_orientation`（场景级 3D 相机，yaw/pitch，兼容旧"各对象自带 view"写法）、`move_camera`；`Label3D` 锚点跟随 / 屏幕偏移 / 自动重投影；`Primitive3D` 通用 3D 图元全局深度排序（跨对象遮挡、曲线逐段拆图元）；`Scene::set_fog` 深度雾化（颜色向背景插值 + 透明度与线宽衰减） | ✅ 完成 |
 | 5 · 能力补齐 | 数值追踪 `ValueTracker`/`DecimalNumber`/`Integer` + 每帧 `updater` + `ChangeNumericValue`；组合动画 `Succession`/`AnimationGroup`/`LaggedStart`/`SpeedModifier`/`ThereAndBack` + `LaggedStartMap`；`ApplyFunction`/`ApplyMethod`/`Uncreate`/`ShowIncreasingSubsets`/`Flash`/`CircleIndicate`；`DashedLine`/`Star`/`Triangle`/`SurroundingRectangle`/`apply_matrix`；`VectorField`/`PolarPlane`/`ComplexPlane`/`BarChart`；`Polyhedron3D`（正多面体）/球面/`Arrow3D`/3D 标签；`Table`/`MathTable`/`Code`；`parse_cli`（`-ql/-qm/-qh/-qk/-p/-s/-o`） | ✅ 完成 |
+| 5 · 局部写出与状态动画 | 独立 `Write`（`Text`/`MathText` 逐字形显示，普通路径退化为 `Create`）、`ShowPartial`/`ShowPassingFlash`（弧长区间裁剪 + 滑动淡出）；`CountInFrom`/`UpdateFromAlphaFunc`/`AlwaysRedraw`/`Restore`/`FocusOn`；`MovingCameraScene` 与 `ZoomedScene`（2.5 倍放大取景框、边框、越界裁剪、确定性还原） | ✅ 完成 |
 
-工程规模：约 12200 行 C++（库代码，含头文件与实现），**零第三方依赖**（PNG 编码、DEFLATE 压缩、
+工程规模：约 13000 行 C++（库代码，含头文件与实现），**零第三方依赖**（PNG 编码、DEFLATE 压缩、
 软件光栅化、TrueType 解析全部自研）。
 
 ---
@@ -82,7 +83,7 @@ mathanim/
 ├── docs/                       # 预览图与演示视频（求根公式、LaTeX 语法速查表）
 ├── examples/                   # hello / circle_to_square / function_graph / math_text / quadratic_formula /
 │                               # latex_showcase / latex_syntax / matching_tex / number_line / curves_camera /
-│                               # space3d / surface3d / style_options / manim_classics / extensions / scene3d
+│                               # space3d / surface3d / style_options / manim_classics / extensions / scene3d / motion_and_zoom
 ├── tests/                      # 单元测试 + 下游 find_package 验证工程
 ├── third_party/fonts/          # KaTeX 数学字体（MIT 许可）
 ├── tools/                      # 参考数值生成脚本 + PNG 裁剪工具
@@ -263,7 +264,7 @@ int main() {
 | 图形 | `make_circle` `make_square` `make_rectangle` `make_polygon` `make_regular_polygon` `make_line` `make_arrow` `make_dot` `make_brace` |
 | 文字 | `make_text` `make_math_text` `.set_alignment(TextAlign::Left/Center/Right)` |
 | 链式设置 | `.set_color()` `.set_opacity()` `.set_fill()` `.set_stroke()` `.set_radius()` `.shift()` `.scale_to()` `.rotate()` |
-| 动画 | `Create`/`Write` `FadeIn` `FadeOut` `Transform` `ReplacementTransform` `TransformMatchingTex` `Shift` `Rotate` `ScaleTo` `CameraTo` `Orbit`（3D）`Indicate` `Wiggle` `GrowFromCenter` `MoveAlongPath` |
+| 动画 | `Create`/`Write` `ShowPartial` `ShowPassingFlash` `FadeIn` `FadeOut` `Transform` `ReplacementTransform` `TransformMatchingTex` `Shift` `Rotate` `ScaleTo` `CameraTo` `FocusOn` `Orbit`（3D）`Indicate` `Wiggle` `GrowFromCenter` `MoveAlongPath` `CountInFrom` `UpdateFromAlphaFunc` `Restore` `AlwaysRedraw` |
 | 编排 | `scene.play()` `scene.play_parallel()` `scene.play_lagged(lag, ...)` `scene.wait()` |
 | 缓动 | `easing::smooth_step` `ease_in_out_cubic` `ease_out_back` `ease_out_elastic` `ease_out_bounce` …（`anim.set_easing(fn)`） |
 | 坐标 | `Axes` `NumberPlane` `NumberLine`（刻度/标签/箭头/`point(v)`）`Brace`（`label_point()`）|
@@ -299,7 +300,7 @@ File ready at 'output/demo.mp4'  (1280x720, 429 frames, 29.83 s)
 | `UP / DOWN / LEFT / RIGHT / ORIGIN` | 同名 `Vec2` 常量（`LEFT * 2 + UP`） |
 | `TAU / DEGREES` | 同名 `float` 常量（`90 * DEGREES`） |
 | `scene.play(Create(a), FadeIn(b))` | 同名 variadic `play`：多个动画同时开始（各自动画时长用构造参数给） |
-| `Write(text)` / `ShowCreation(m)` | 别名 `Write` / `ShowCreation`（= `Create`） |
+| `Write(text)` / `ShowCreation(m)` | `Write` 是独立动画：`Text`/`MathText` 按字形组顺序显现，普通路径退化为 `Create`；`ShowCreation` = `Create` |
 | `TransformMatchingShapes` | 别名（= `Transform`，按尺寸相似度配对；公式推荐 `TransformMatchingTex`） |
 
 ### Manim 经典动画与多边形
@@ -442,6 +443,7 @@ auto title = make_math_text("一元二次方程求根公式的推导", 0.44f, fo
 | `examples/manim_classics.cpp` | **Manim 经典动画**：MoveAlongPath 沿曲线 / Write+Indicate 公式 / 六边形 Grow→Wiggle→Indicate |
 | `examples/extensions.cpp` | **阶段 5 能力补齐**：数值追踪 + 字体切换 + Star/虚线/包围框 + BarChart + 3D 多面体/球面/箭头 + Orbit + Table/MathTable/Code（`--time T` 可抓单帧） |
 | `examples/scene3d.cpp` | **3D 场景化**：`ThreeDScene` 场景级相机 + `move_camera` / `Label3D` 自动跟随 / 空间曲线穿过立方体的跨对象深度排序 / `set_fog` 深度雾化（`--time T` 可抓单帧） |
+| `examples/motion_and_zoom.cpp` | **局部写出与放大取景**：`Write` 逐字形 + `CountInFrom` 计数 + `ShowPassingFlash` 滑动闪光 + `UpdateFromAlphaFunc`/`Restore` + `ZoomedScene` 2.5 倍取景框（`--time T` 可抓单帧） |
 
 ### 求根公式的推导
 
@@ -826,6 +828,50 @@ auto anim = lagged_start_map([](const MobjectPtr& m) { return Shift(m, {0, 1}, 1
 | `Flash(target, color, radius, duration)` | 在目标中心扩散圆环并淡出（环作为临时子对象自动入场景） |
 | `CircleIndicate(target, color, duration, grow)` | 按目标包围盒画包围环，扩散并淡出 |
 
+### 局部写出与状态动画
+
+| API | 说明 |
+| --- | --- |
+| `Write(target, duration)` | 文字/公式按字形组顺序显现（不整体淡入）；普通路径退化为 `Create` 描边生长 |
+| `ShowPartial(target, t1, t2, duration)` | 只显示路径弧长比例区间 `[t1, t2]`（0..1），恢复不透明 |
+| `ShowPassingFlash(target, time_width, duration)` | 窗口 `[max(0, a-w), a]` 沿路径滑过并首尾淡出，结束不可见（常对副本使用，主对象保持可见） |
+| `CountInFrom(tracker/number, start, duration)` | 数值从 `start` 数到目标当前值，支持 `ValueTracker` 与 `DecimalNumber` |
+| `UpdateFromAlphaFunc(target, fn, duration)` | 每帧调用 `fn(m, alpha)`，`alpha` 从 0 到 1 |
+| `AlwaysRedraw(target, fn)` | 常驻 updater 动画：结束后仍按场景时间每帧调用 `fn(m, t)` |
+| `Restore(target, duration = 0)` | 瞬时恢复构造该动画时的对象状态（位置/角度/缩放/绘制区间等） |
+| `FocusOn(camera, target, buff, duration)` / `scene.focus_on(target)` | 相机中心对准目标包围盒，画面宽度缩放到恰好装下包围盒 + `buff`（按画布宽高比兼顾高度） |
+
+```cpp
+scene.play(Write(formula, 1.2), CountInFrom(tracker, 0.0, 1.2), Create(circle, 1.0));
+scene.play(ShowPassingFlash(flash_copy, 0.18f, 1.2), UpdateFromAlphaFunc(square, fn, 1.2));
+scene.play(square_back);            // Restore：瞬时回到构造时状态
+scene.play(FocusOn(scene.camera(), formula, 0.6f, 1.2));
+```
+
+* 部分绘制用 `Mobject::set_draw_range(t1, t2)` / `set_draw_progress(a)`：折线按累计弧长裁剪，
+  文字按字形区间 `[floor(n·t1), ceil(n·t2)]` 取整组；`draw_start_` 随 `copy_state_from`/快照一起还原。
+* `Restore` / `AlwaysRedraw` 为零时长动画：时间轴在 `t < start_time` 时返回未开始，
+  不会抢走正在播放动画的 `driver` 权。
+
+### 场景子类糖：MovingCameraScene / ZoomedScene
+
+```cpp
+MovingCameraScene ms(1280, 720, 60);
+ms.move_camera({1.5f, 0.5f}, 7.0f, 1.2);      // CameraTo：平移 + 缩放一起做
+ms.focus_on(formula, 0.6f, 1.2);              // 聚焦到目标
+ms.reset_camera();                            // 回到 (0,0)、宽 14
+
+ZoomedScene zs(1280, 720, 60);
+zs.set_zoom_window(896, 460, 345, 223).set_zoom_border(WHITE, 2.0f);
+zs.activate_zooming();                        // 默认放大 2.5 倍（set_zoom_factor 可改）
+zs.set_zoomed_camera({4.15f, 0.78f}, 1.512f); // 直接设取景相机中心与可视宽度（可选）
+zs.move_zoomed_camera({4.32f, 0.18f}, 1.512f, 1.2);  // 动画移动取景框
+```
+* `ZoomedScene` 每帧在主画面渲染完后调用 `draw_overlays()`：按取景相机把同一场景重画到独立小画布，
+  `Canvas::blit` 贴到窗口并描边；窗口自动裁剪到画布内不溢出。取景相机也在 `restore_extra()`
+  中还原到初始快照，乱序渲染/`--time` 抓帧保持确定性。
+* 取景框宽度关系：`框内可视宽度 = 主画面宽度 × (窗口像素宽 / 画布宽) ÷ 放大倍率`。
+
 ### 新几何与变换
 
 | API | 说明 |
@@ -997,7 +1043,7 @@ ctest --test-dir build --output-on-failure
   **填充方式**（Solid/Translucent/Wireframe/SolidWireframe 的 filled/描边/线色、`fill_alpha`、显式网格线、
   clone 保留）、`Theme` 三套配色的前景/背景亮度对比与 `Scene::set_background` 实际像素；
   `Polygon` / `RegularPolygon`（外接圆半径、首顶点朝上、三角形、clone 保留参数）。共 437 条断言。
-* `tests/test_extensions.cpp`：阶段 5 补齐能力（245 条断言）。组合动画 `Succession`/`AnimationGroup`/
+* `tests/test_extensions.cpp`：阶段 5 补齐能力（**403 条断言**）。组合动画 `Succession`/`AnimationGroup`/
   `LaggedStart`/`SpeedModifier`/`ThereAndBack`/`LaggedStartMap` 的时长与中途状态、深拷贝不共享子动画；
   `updater` 使用场景绝对时间、乱序渲染确定；`ValueTracker` + `DecimalNumber` + `ChangeNumericValue`
   联动出字；`ApplyFunction` 逐点形变、`ApplyMethod`、`Uncreate`、`ShowIncreasingSubsets`、`Flash`、
@@ -1007,7 +1053,11 @@ ctest --test-dir build --output-on-failure
   场景级 3D 相机（`set_camera_orientation` / `ThreeDScene::move_camera` / `Orbit` 衔接 / 旧写法兼容）、
   `Label3D` 自动跟随（含中途时刻与重复渲染确定性）、`Primitive3D` 图元收集与全局深度排序、
   穿过立方体的曲线前后段深度关系、深度雾化开/关画面差异；
-  `parse_cli` 档位、覆盖与未知参数。
+  `parse_cli` 档位、覆盖与未知参数；
+  **局部写出与状态动画**：`Write(MathText)` 逐字形显现、`ShowPartial` 四分之一圆弧、`ShowPassingFlash` 滑动/淡出、
+  `CountInFrom`（ValueTracker / DecimalNumber）、`UpdateFromAlphaFunc`、`AlwaysRedraw` 常驻 updater、`Restore`、`FocusOn`；
+  **场景子类**：`MovingCameraScene`、`ZoomedScene` 放大框（窗口外像素不变、边框、取景相机动画与乱序确定性、
+  窗口越界裁剪）。
 * `tests/ttf_crosscheck.cpp`：本库的 TrueType 解析器与 **fontTools**（业界参考实现）
   逐码位交叉校验 `advance` 与轮廓数——673 个码位 0 不符。
 

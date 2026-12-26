@@ -1,6 +1,6 @@
 # mathanim 待办清单（对照 Python Manim）
 
-> 基准：2026-12-25 晚。阶段 5 能力补齐与 P0-2 / P0-3 / P0-4 已完成；剩余 15 项见下。
+> 基准：2026-12-26。阶段 5 能力补齐、P0-2 / P0-3 / P0-4 与 P1-7 / P1-6 / P1-1 已完成；剩余 12 项见下。
 > 对照对象：Manim Community Edition（manimce）官方文档模块体系。
 > 已完成的能力见文末「已实现，勿重复做」。每项给出**改动位置 / 做法 / 验收标准**，可直接照着推进。
 
@@ -12,13 +12,13 @@
 | ~~P0-2~~ | ✅ 场景级 3D 相机（ThreeDScene / set_camera_orientation） | P0 | space3d / scene | 中 |
 | ~~P0-3~~ | ✅ 通用 3D 深度排序、深度雾化、线宽随深度 | P0 | space3d / renderer | 中高 |
 | ~~P0-4~~ | ✅ 3D 标签随 Orbit 自动重投影 / 跟随对象 | P0 | space3d | 低 |
-| P1-1 | 真正的 `Write` / `ShowPartial` / `ShowPassingFlash` | P1 | animation / text / canvas | 中 |
+| ~~P1-1~~ | ✅ 真正的 `Write` / `ShowPartial` / `ShowPassingFlash` | P1 | animation / text / canvas | 中 |
 | P1-2 | 三次 Bézier 曲线表示（VMobject 化） | P1 | mobject / canvas | 高 |
 | P1-3 | SVG 导入与位图 `ImageMobject`（PNG 解码） | P1 | png / truetype / shapes | 高 |
 | P1-4 | MultiCamera / SplitScreen 分屏 | P1 | scene / camera / canvas | 中 |
 | P1-5 | 音频 / 配音 / 声效合成 | P1 | audio(新) / scene / ffmpeg | 中 |
-| P1-6 | 场景子类糖：MovingCameraScene / ZoomedScene | P1 | scene | 低 |
-| P1-7 | 数值与状态动画补齐：CountInFrom / UpdateFromAlphaFunc / Restore / AlwaysRedraw / FocusOn | P1 | animation / value | 低 |
+| ~~P1-6~~ | ✅ 场景子类糖：MovingCameraScene / ZoomedScene | P1 | scene | 低 |
+| ~~P1-7~~ | ✅ 数值与状态动画补齐：CountInFrom / UpdateFromAlphaFunc / Restore / AlwaysRedraw / FocusOn | P1 | animation / value | 低 |
 | P2-1 | 多行公式自动编号（align / gather） | P2 | text | 中 |
 | P2-2 | 更完整 LaTeX 与复杂文字 shaping（RTL / 连字 / MATH 断连表） | P2 | text / truetype | 高 |
 | P2-3 | StreamLines 流线（基于 VectorField 积分） | P2 | axes | 中 |
@@ -84,7 +84,14 @@
 
 ## P1：Manim 常用能力补齐
 
-### [ ] P1-1　真正的 `Write` / `ShowPartial` / `ShowPassingFlash`
+### [x] P1-1　真正的 `Write` / `ShowPartial` / `ShowPassingFlash`
+> ✅ 已完成：`Write` 不再是 `Create` 别名，而是独立动画（`animation.hpp` / `animation.cpp`）：对 `Text*` / `MathText*`
+> 按字形区间调用 `set_draw_range(0, a)` 逐字形显示（不整体淡入）；普通路径退化为 `Create` 描边生长。
+> `Mobject` 新增 `draw_start_` / `set_draw_range(t1, t2)` / `set_draw_progress(a)` / `is_partially_drawn()`，
+> 快照与 `blend` 同步；`Canvas::draw_object` / `extra_paths` 按弧长区间裁剪折线（`partial_path_range`），
+> 部分绘制时不执行填充；`Text::fill_groups()` / `MathText::fill_groups()` 按 `[floor(n·t1), ceil(n·t2)]` 取字形组。
+> `ShowPartial(target, t1, t2, duration)` 恢复不透明并显示任意弧长区间；`ShowPassingFlash(target, w, duration)`
+> 用窗口 `[max(0, a-w), a]` 滑动 + 首尾淡出（结束时不可见）。
 - **目标**：当前 `using Write = Create` 只是整体轮廓描边，没有「逐字符 / 按笔画写出」；`ShowPartial(target, t1, t2)` 可按路径比例显示一段。
 - **改动位置**：`include/mathanim/animation.hpp` / `src/animation.cpp`、`include/mathanim/canvas.hpp` / `src/canvas.cpp`。
 - **做法**：
@@ -126,13 +133,30 @@
   3. APNG/PNG 分支静默忽略音轨并给出提示。
 - **验收**：`add_sine_wave(440, 0, 1)` 导出的 MP4 含 AAC 音轨且时长匹配；`ffprobe` 可查到音频流；无音轨时导出行为与现在完全一致。
 
-### [ ] P1-6　场景子类糖：MovingCameraScene / ZoomedScene
+### [x] P1-6　场景子类糖：MovingCameraScene / ZoomedScene
+> ✅ 已完成：`Scene` 新增受保护虚钩子 `render_current_frame(t)`（恢复快照 → 时间轴 → 同步 3D 视角 → updater →
+> 相机 → 清屏渲染 → `draw_overlays()`）与 `restore_extra()`，`render_frame` / `render_frames` / APNG 循环统一走它；
+> `register_animation` 跳过任意 `Camera*` 目标，避免取景相机混入 `objects_`。
+> `MovingCameraScene`：`get_moving_camera()`、`move_camera(center, world_width, duration)`（`CameraTo`）、
+> `focus_on`、`reset_camera`。`ZoomedScene`：`get_zoomed_camera()`、`set_zoom_factor`（默认 2.5）、
+> `set_zoom_window`（像素坐标，越界裁剪）、`set_zoom_border`、`activate_zooming/deactivate_zooming`、
+> `set_zoomed_camera(center, width)`（直接设初始取景位置）、`move_zoomed_camera`；`draw_overlays()` 把同一场景
+> 重画到独立小画布 `Canvas(ww, wh, background_)` 后 `Canvas::blit` 贴入并 `stroke_rect_px` 描边；取景相机
+> 宽度 = `主画面宽度 × 窗口像素宽/画布宽 ÷ zoom_factor`，`restore_extra()` 还原始快照保证乱序渲染确定。
+> `examples/motion_and_zoom.cpp` 演示；`tests/test_extensions.cpp` 的 `test_moving_and_zoomed_scene()` 覆盖。
 - **目标**：`MovingCameraScene` 相机跟随某对象；`ZoomedScene` 在主画面角落显示放大取景框（与 P1-4 分屏复用）。
 - **改动位置**：`include/mathanim/scene.hpp` / `src/scene.cpp`。
 - **做法**：各加一个 `Scene` 派生类，构造/提供 `get_moving_camera()`、`get_zoomed_camera()`、`activate_zooming()`，在 `apply_camera()` 之后调整 `canvas_` 视口与取景框。
 - **验收**：`MovingCameraScene` 中 `CameraTo` 能独立于对象坐标平移；`ZoomedScene` 放大框内线条按倍率放大且不溢出屏幕。
 
-### [ ] P1-7　数值与状态动画补齐
+### [x] P1-7　数值与状态动画补齐
+> ✅ 已完成：`CountInFrom`（`value.hpp` / `value.cpp`，支持 `ValueTracker` 与 `DecimalNumber`，`recapture_start`
+> 记录目标当前值，`start → end` 插值）；`UpdateFromAlphaFunc(target, fn, duration)` 每帧 `fn(m, alpha)`；
+> `AlwaysRedraw(target, fn)` 在 `recapture_start` 安装常驻 updater（不随动画结束移除）；`Restore(target, duration=0)`
+> 构造时保存快照、`alpha > 0` 时 `copy_state_from` 瞬时还原；`FocusOn(camera, target, buff, duration, aspect)`
+> 按 `world_bounds` + buff / 宽高比求目标中心与画面宽度并等比插值，`Scene::focus_on` 转调。
+> 时间轴修复零时长动画在 `t < start_time` 时 `local_progress` 返回 `-1.0`，避免抢占正在播放动画的 `driver`。
+> `tests/test_extensions.cpp` 的 `test_state_animations()` 覆盖。
 - **目标**：`CountInFrom(tracker, start, duration)`、`UpdateFromAlphaFunc(target, fn)`、`Restore(target)`、`AlwaysRedraw(target)`、`FocusOn(target)`。
 - **改动位置**：`include/mathanim/animation.hpp` / `src/animation.cpp`、`include/mathanim/mobject.hpp`。
 - **做法**：
@@ -196,11 +220,11 @@
 ## 已实现，勿重复做（阶段 5 之后）
 
 - **对象与几何**：`Mobject` / `PathMobject` / `Group`、`Circle`/`Square`/`Rectangle`/`Line`/`Arrow`/`Dot`/`Arc`/`Polygon`/`RegularPolygon`/`Triangle`/`Star`/`DashedLine`/`Brace`/`SurroundingRectangle`；`apply_matrix` / `map_points` / `world_bounds` / `add_updater`。
-- **文字与 LaTeX**：`Text` / `MathText` + TeX 盒模型（上下标、分数、根号、`\left\right`、矩阵、cases、aligned、`\binom`、重音、limits）；`\mathbb`（AMS 双线）/`\mathcal`/`\mathbf`/`\mathtt`；CJK 回退字体；`group_keys()` + `TransformMatchingTex`。
+- **文字与 LaTeX**：`Text` / `MathText` + TeX 盒模型（上下标、分数、根号、`\left\right`、矩阵、cases、aligned、`\binom`、重音、limits）；`\mathbb`（AMS 双线）/`\mathcal`/`\mathbf`/`\mathtt`；CJK 回退字体；`group_keys()` + `TransformMatchingTex`；`Write` 逐字形显示、`fill_groups()` 绘制区间裁剪。
 - **坐标绘图**：`NumberLine` / `Axes` / `Graph` / `ImplicitCurve` / `VectorField` / `PolarPlane` / `ComplexPlane` / `BarChart`。
-- **动画**：`Create`/`FadeIn`/`FadeOut`/`Indicate`/`Wiggle`/`GrowFromCenter`/`MoveAlongPath`/`Transform`/`ReplacementTransform`/`TransformMatchingTex`/`Shift`/`Rotate`/`ScaleTo`/`Uncreate`(`Unwrite`)/`ShowIncreasingSubsets`/`ApplyFunction`/`ApplyMethod`/`Flash`/`CircleIndicate`/`ChangeNumericValue`；组合 `Succession`/`AnimationGroup`/`LaggedStart`/`SpeedModifier`/`ThereAndBack`/`LaggedStartMap`；9 种缓动。
+- **动画**：`Create`/`Write`/`ShowPartial`/`ShowPassingFlash`/`FadeIn`/`FadeOut`/`Indicate`/`Wiggle`/`GrowFromCenter`/`MoveAlongPath`/`Transform`/`ReplacementTransform`/`TransformMatchingTex`/`Shift`/`Rotate`/`ScaleTo`/`Uncreate`(`Unwrite`)/`ShowIncreasingSubsets`/`ApplyFunction`/`ApplyMethod`/`Flash`/`CircleIndicate`/`ChangeNumericValue`；`CountInFrom`/`UpdateFromAlphaFunc`/`AlwaysRedraw`/`Restore`/`FocusOn`；组合 `Succession`/`AnimationGroup`/`LaggedStart`/`SpeedModifier`/`ThereAndBack`/`LaggedStartMap`；9 种缓动。
 - **数值、表格与代码**：`ValueTracker` / `DecimalNumber` / `Integer`；`Table` / `MathTable` / `Code`（Typewriter 等宽）。
-- **场景与相机**：`Scene`（声明式时间轴、确定性渲染）、`Camera` / `CameraTo`、`set_background`、`parse_cli`（`-ql/-qm/-qh/-qk/-p/-s/-o`）。
+- **场景与相机**：`Scene`（声明式时间轴、确定性渲染）、`Camera` / `CameraTo`、`MovingCameraScene` / `ZoomedScene`（放大取景框叠加层、边框、裁剪）、`set_background`、`parse_cli`（`-ql/-qm/-qh/-qk/-p/-s/-o`）。
 - **3D**：`Vec3` / `Mat4` / `View3D` / `Axes3D` / `SpaceCurve` / `Surface3D`（画家算法 + 背面剔除 + Lambert 光照 + 4 种填充模式）/ `Polyhedron3D`（正多面体 + 球面）/ `Arrow3D` / `Label3D`（自动跟随）/ `Orbit`；场景级 3D 相机 `Scene::set_camera_orientation` / `ThreeDScene::move_camera`；`Primitive3D` 全局深度排序；`Scene::set_fog` 深度雾化。
 - **工程**：PNG/DEFLATE/APNG/MP4、静态库 + 动态库 + `find_package`、Windows DLL 自动部署、CPack WIX MSI / TGZ / DEB、Windows/Linux 路径适配、5 套测试 + fontTools 交叉校验。
 
@@ -209,7 +233,7 @@
 ## 建议执行顺序
 
 1. **P0-1** SDL2 实时预览：3D 渲染路径已经稳定（3D 批次 + 场景级相机），现在接预览不用再返工。
-2. **P1-7 → P1-6 → P1-1**：都是小步快跑，每项半天内可完成并有测试。
+2. ~~**P1-7 → P1-6 → P1-1**~~ ✅ 已完成（2026-12-26 本轮，403 条扩展断言全过）。
 3. **P1-4 → P1-5 → P1-3**：分屏、音频、图像导入，彼此独立，可任意顺序。
 4. **P1-2 / P2-2 / P3-2**：属于底层数据结构替换，改动面大，务必先在分支上做并保留现有测试作为安全网。
 

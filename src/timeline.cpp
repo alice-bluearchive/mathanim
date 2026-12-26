@@ -10,7 +10,9 @@ namespace {
 /// 动画在时刻 t 的局部进度（<0 表示还没开始）
 double local_progress(const Animation& a, double t) {
     if (a.duration() > 1e-9) return (t - a.start_time()) / a.duration();
-    return (t >= a.start_time()) ? 1.0 : 0.0;
+    // 零时长动画（Restore / AlwaysRedraw）：未到起点时同样算"尚未开始"，
+    // 否则它会提前抢走 driver，把前面正在播放的动画顶掉
+    return (t >= a.start_time()) ? 1.0 : -1.0;
 }
 
 }  // namespace

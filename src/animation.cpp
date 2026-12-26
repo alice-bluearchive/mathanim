@@ -31,6 +31,135 @@ void Create::interpolate(double alpha) {
 }
 
 // ---------------------------------------------------------------------------
+// Write：文字逐字形显现 / 路径沿弧长画出
+// ---------------------------------------------------------------------------
+Write::Write(MobjectPtr target, double duration) : Animation(std::move(target), duration) {
+    if (!targets_.empty()) {
+        const Mobject* t = targets_[0].get();
+        base_opacity_ = t->opacity();
+        per_glyph_ = dynamic_cast<const Text*>(t) != nullptr ||
+                     dynamic_cast<const MathText*>(t) != nullptr;
+    }
+}
+
+std::shared_ptr<Animation> Write::clone() const {
+    return std::make_shared<Write>(*this);
+}
+
+void Write::interpolate(double alpha) {
+    if (targets_.empty() || !targets_[0]) return;
+    const float a = static_cast<float>(std::clamp(alpha, 0.0, 1.0));
+    if (per_glyph_) {
+        // 文字/公式：不整体淡入，由 fill_groups 按进度切出前若干个字形
+        targets_[0]->set_draw_range(0.0f, a);
+        targets_[0]->set_opacity(base_opacity_);
+    } else {
+        targets_[0]->set_draw_progress(a);
+        targets_[0]->set_opacity(base_opacity_ * a);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ShowPartial / ShowPassingFlash
+// ---------------------------------------------------------------------------
+ShowPartial::ShowPartial(MobjectPtr target, float t1, float t2, double duration)
+    : Animation(std::move(target), duration),
+      t1_(std::clamp(std::min(t1, t2), 0.0f, 1.0f)),
+      t2_(std::clamp(std::max(t1, t2), 0.0f, 1.0f)) {
+    if (!targets_.empty() && targets_[0]) base_opacity_ = targets_[0]->opacity();
+}
+
+std::shared_ptr<Animation> ShowPartial::clone() const {
+    return std::make_shared<ShowPartial>(*this);
+}
+
+void ShowPartial::recapture_start() {
+    if (!targets_.empty() && targets_[0]) base_opacity_ = targets_[0]->opacity();
+}
+
+void ShowPartial::interpolate(double alpha) {
+    (void)alpha;
+    if (targets_.empty() || !targets_[0]) return;
+    targets_[0]->set_draw_range(t1_, t2_);
+    targets_[0]->set_opacity(base_opacity_);
+}
+
+ShowPassingFlash::ShowPassingFlash(MobjectPtr target, float time_width, double duration)
+    : Animation(std::move(target), duration),
+      time_width_(std::clamp(time_width, 0.01f, 1.0f)) {
+    if (!targets_.empty() && targets_[0]) base_opacity_ = targets_[0]->opacity();
+}
+
+std::shared_ptr<Animation> ShowPassingFlash::clone() const {
+    return std::make_shared<ShowPassingFlash>(*this);
+}
+
+void ShowPassingFlash::recapture_start() {
+    if (!targets_.empty() && targets_[0]) base_opacity_ = targets_[0]->opacity();
+}
+
+void ShowPassingFlash::interpolate(double alpha) {
+    if (targets_.empty() || !targets_[0]) return;
+    const float a = static_cast<float>(std::clamp(alpha, 0.0, 1.0));
+    const float w = time_width_;
+    // 滑动窗口 [a - w, a]，起点截在 0、终点截在 1
+    const float t1 = std::max(0.0f, a - w);
+    const float t2 = a;
+    targets_[0]->set_draw_range(t1, t2);
+    // 淡入淡出：窗口从起点滑出时淡入，滑到终点时淡出，动画结束完全消失
+    float fade = 1.0f;
+    if (w > 1e-6f) fade = std::min({1.0f, a / w, (1.0f - a) / w});
+    targets_[0]->set_opacity(base_opacity_ * std::clamp(fade, 0.0f, 1.0f));
+}
+
+// ---------------------------------------------------------------------------
+// UpdateFromAlphaFunc / AlwaysRedraw / Restore
+// ---------------------------------------------------------------------------
+UpdateFromAlphaFunc::UpdateFromAlphaFunc(MobjectPtr target, UpdateFn fn, double duration)
+    : Animation(std::move(target), duration), fn_(std::move(fn)) {}
+
+std::shared_ptr<Animation> UpdateFromAlphaFunc::clone() const {
+    return std::make_shared<UpdateFromAlphaFunc>(*this);
+}
+
+void UpdateFromAlphaFunc::interpolate(double alpha) {
+    if (targets_.empty() || !targets_[0] || !fn_) return;
+    fn_(*targets_[0], static_cast<float>(std::clamp(alpha, 0.0, 1.0)));
+}
+
+AlwaysRedraw::AlwaysRedraw(MobjectPtr target, UpdateFn fn, double duration)
+    : Animation(std::move(target), duration), fn_(std::move(fn)) {}
+
+std::shared_ptr<Animation> AlwaysRedraw::clone() const {
+    MobjectPtr target = targets_.empty() ? nullptr : targets_[0];
+    return std::make_shared<AlwaysRedraw>(std::move(target), fn_, duration_);
+}
+
+void AlwaysRedraw::recapture_start() {
+    if (installed_ || !fn_ || targets_.empty() || !targets_[0]) return;
+    targets_[0]->add_updater(fn_);
+    installed_ = true;
+}
+
+void AlwaysRedraw::interpolate(double alpha) {
+    (void)alpha;  // 真正的更新由挂在目标上的每帧 updater 完成
+}
+
+Restore::Restore(MobjectPtr target, double duration) : Animation(std::move(target), duration) {
+    if (!targets_.empty() && targets_[0]) start_snapshot_ = targets_[0]->clone();
+}
+
+std::shared_ptr<Animation> Restore::clone() const {
+    return std::make_shared<Restore>(*this);
+}
+
+void Restore::interpolate(double alpha) {
+    if (targets_.empty() || !targets_[0] || !start_snapshot_) return;
+    if (alpha <= 0.0) return;
+    targets_[0]->copy_state_from(*start_snapshot_);
+}
+
+// ---------------------------------------------------------------------------
 // FadeIn / FadeOut
 // ---------------------------------------------------------------------------
 FadeIn::FadeIn(MobjectPtr target, double duration) : Animation(target, duration) {

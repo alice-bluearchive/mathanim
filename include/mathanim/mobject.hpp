@@ -91,6 +91,14 @@ public:
     const Color& stroke_color() const { return stroke_color_; }
     float draw_progress() const { return draw_progress_; }
     Mobject& set_draw_progress(float p);
+    /// 局部绘制区间起点（默认 0）：与 draw_progress() 一起表示 [draw_start, draw_progress]
+    float draw_start() const { return draw_start_; }
+    /// 设置局部绘制区间 [start, end]（按弧长比例 / 字形比例；用于 ShowPartial / ShowPassingFlash）
+    Mobject& set_draw_range(float start, float end);
+    /// 是否只画了一部分（起点 > 0 或终点 < 1）
+    bool is_partially_drawn() const {
+        return draw_start_ > 1e-4f || draw_progress_ < 0.999f;
+    }
 
     /// 本地路径点（未应用位移/缩放/旋转）
     const std::vector<Vec2>& points() const { return points_; }
@@ -144,6 +152,7 @@ protected:
     float stroke_width_{0.0f};
     Color stroke_color_{WHITE};
     float draw_progress_{1.0f};
+    float draw_start_{0.0f};  ///< 局部绘制区间起点（ShowPartial / ShowPassingFlash）
     std::vector<Vec2> points_;
     std::vector<std::vector<Vec2>> extra_paths_;
     ContourGroup fill_contours_;

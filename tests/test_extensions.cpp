@@ -24,6 +24,25 @@ bool render_ok(Scene& s, double t = -1.0) {
     return s.render_frame(kTmp + "/ext_test.png", t);
 }
 
+/// 统计像素矩形 [x0,x1]×[y0,y1]（闭区间）里亮度超过阈值的像素数
+int bright_in(const Canvas& c, int x0, int y0, int x1, int y1, int threshold = 128) {
+    int count = 0;
+    const int W = c.width();
+    const int H = c.height();
+    x0 = std::max(0, x0);
+    y0 = std::max(0, y0);
+    x1 = std::min(W - 1, x1);
+    y1 = std::min(H - 1, y1);
+    const auto& px = c.pixels();
+    for (int y = y0; y <= y1; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            const std::size_t i = (static_cast<std::size_t>(y) * W + x) * 4;
+            if (px[i] > threshold) ++count;
+        }
+    }
+    return count;
+}
+
 // ---------------------------------------------------------------------------
 // 组合动画
 // ---------------------------------------------------------------------------
@@ -687,6 +706,407 @@ void test_config() {
     CHECK(c3.quality == "-qm");  // 默认档位
 }
 
+// ---------------------------------------------------------------------------
+// P1-7 数值与状态动画：CountInFrom / UpdateFromAlphaFunc / AlwaysRedraw / Restore / FocusOn
+// ---------------------------------------------------------------------------
+void test_state_animations() {
+    std::printf("[state animations]\n");
+
+    // CountInFrom（ValueTracker）：从 start 数到目标当前值
+    auto tracker = std::make_shared<ValueTracker>(12.0);
+    CountInFrom cf(tracker, 0.0, 1.0);
+    CHECK_NEAR(cf.target_value(), 12.0, 1e-9);
+    cf.interpolate(0.0);
+    CHECK_NEAR(tracker->get_value(), 0.0, 1e-9);
+    cf.interpolate(0.5);
+    CHECK_NEAR(tracker->get_value(), 6.0, 1e-9);
+    cf.interpolate(1.0);
+    CHECK_NEAR(tracker->get_value(), 12.0, 1e-9);
+
+    // CountInFrom（DecimalNumber）：显示文字同步刷新
+    auto dn = std::make_shared<DecimalNumber>(10.0, 2);
+    CountInFrom cnd(dn, 3.0, 0.8);
+    CHECK_NEAR(cnd.start_value(), 3.0, 1e-9);
+    CHECK_NEAR(cnd.target_value(), 10.0, 1e-9);
+    cnd.interpolate(0.5);
+    CHECK_NEAR(dn->get_value(), 6.5, 1e-9);
+    CHECK(dn->content() == "6.50");
+    cnd.interpolate(1.0);
+    CHECK(dn->content() == "10.00");
+
+    // Scene 驱动 + 乱序渲染确定性
+    Scene cs(160, 120, 30);
+    auto tr = std::make_shared<ValueTracker>(12.0);
+    cs.add(tr);
+    cs.play(CountInFrom(tr, 0.0, 1.0));
+    CHECK(render_ok(cs, 1.0));
+    CHECK_NEAR(tr->get_value(), 12.0, 1e-6);
+    CHECK(render_ok(cs, 0.5));
+    CHECK_NEAR(tr->get_value(), 6.0, 1e-6);
+    CHECK(render_ok(cs, 0.0));
+    CHECK_NEAR(tr->get_value(), 0.0, 1e-6);
+    CHECK(render_ok(cs, 0.5));
+    CHECK_NEAR(tr->get_value(), 6.0, 1e-6);
+
+    // UpdateFromAlphaFunc：每帧按 alpha 原地更新，幂等可复现
+    auto uc = make_circle(0.5f);
+    UpdateFromAlphaFunc upd(
+        uc,
+        [](Mobject& m, float a) {
+            m.move_to(Vec2{a * 4.0f, 0.0f});
+            m.set_opacity(a);
+        },
+        2.0);
+    upd.interpolate(0.0);
+    CHECK_NEAR(uc->position().x, 0.0, 1e-5);
+    CHECK_NEAR(uc->opacity(), 0.0, 1e-5);
+    upd.interpolate(0.5);
+    CHECK_NEAR(uc->position().x, 2.0, 1e-5);
+    CHECK_NEAR(uc->opacity(), 0.5, 1e-5);
+    upd.interpolate(1.0);
+    CHECK_NEAR(uc->position().x, 4.0, 1e-5);
+    CHECK_NEAR(uc->opacity(), 1.0, 1e-5);
+    CHECK(uc->updater_count() == 0);  // 声明式实现不残留 updater
+
+    Scene us(160, 120, 30);
+    auto uc2 = make_circle(0.4f);
+    us.add(uc2);
+    us.play(UpdateFromAlphaFunc(uc2, [](Mobject& m, float a) {
+        m.move_to(Vec2{a * 3.0f, 0.0f});
+    }, 1.0));
+    CHECK(render_ok(us, 1.0));
+    CHECK_NEAR(uc2->position().x, 3.0, 1e-4);
+    CHECK(render_ok(us, 0.5));
+    CHECK_NEAR(uc2->position().x, 1.5, 1e-4);
+    CHECK(render_ok(us, 1.0));
+    CHECK_NEAR(uc2->position().x, 3.0, 1e-4);
+
+    // AlwaysRedraw：常驻 updater 用场景绝对时间更新，永不移除
+    auto ac = make_circle(0.5f);
+    AlwaysRedraw ar(ac, [](Mobject& m, double t) { m.move_to(Vec2{static_cast<float>(t * 2.0), 0.0f}); });
+    CHECK(ar.clone() != nullptr);
+    Scene as(160, 120, 30);
+    as.add(ac);
+    as.play(ar);
+    CHECK(ac->updater_count() == 1);
+    CHECK(render_ok(as, 0.75));
+    CHECK_NEAR(ac->position().x, 1.5, 1e-4);
+    CHECK(render_ok(as, 0.25));
+    CHECK_NEAR(ac->position().x, 0.5, 1e-4);
+    CHECK(render_ok(as, 0.75));
+    CHECK_NEAR(ac->position().x, 1.5, 1e-4);
+    CHECK(ac->updater_count() == 1);  // 永不移除
+
+    // Restore：恢复构造时的快照（位置 / 缩放 / 颜色）
+    auto rc = make_circle(1.0f);
+    const Color original_color = rc->color();
+    auto back = Restore(rc);
+    CHECK(bool(back.snapshot()));
+    rc->move_to(Vec2{5.0f, 2.0f});
+    rc->scale_by(2.0f);
+    rc->set_color(Color{0.9f, 0.1f, 0.1f, 1.0f});
+    back.interpolate(0.0);
+    CHECK_NEAR(rc->position().x, 5.0, 1e-4);  // 未开始不改
+    back.interpolate(1.0);
+    CHECK_NEAR(rc->position().x, 0.0, 1e-4);
+    CHECK_NEAR(rc->scale_factor(), 1.0, 1e-5);
+    CHECK_NEAR(rc->color().r, original_color.r, 1e-5);
+    CHECK_NEAR(rc->color().g, original_color.g, 1e-5);
+
+    // Restore 接在 UpdateFromAlphaFunc 后面：动画播完把对象拉回原来的位置
+    Scene rs(160, 120, 30);
+    auto sq = make_square(0.6f);
+    rs.add(sq);
+    auto rb = Restore(sq);
+    rs.play(UpdateFromAlphaFunc(sq, [](Mobject& m, float a) {
+        m.move_to(Vec2{a * 4.0f, 0.0f});
+    }, 1.0));
+    rs.play(rb, 0.0);
+    CHECK(render_ok(rs, 0.5));
+    CHECK_NEAR(sq->position().x, 2.0, 1e-4);
+    CHECK(render_ok(rs, 1.0));
+    CHECK_NEAR(sq->position().x, 0.0, 1e-4);
+
+    // FocusOn：把相机中心 / 宽度对准目标包围盒 + buff（按宽高比容纳高度）
+    Scene fs(320, 180, 30);  // 16:9
+    auto sq2 = make_square(2.0f);
+    sq2->move_to(Vec2{3.0f, 1.0f});
+    fs.add(sq2);
+    FocusOn fo(fs.camera(), sq2, 0.5f, 1.0);
+    CHECK_NEAR(fo.focus_center().x, 3.0, 1e-4);
+    CHECK_NEAR(fo.focus_center().y, 1.0, 1e-4);
+    // 宽 2+1=3，高 2+1=3，16:9 下要装下高 3 需要宽度 3*16/9
+    CHECK_NEAR(fo.focus_world_width(), 3.0 * 16.0 / 9.0, 1e-3);
+    fs.play(fo, 1.0);
+    CHECK(render_ok(fs, 0.5));
+    CHECK_NEAR(fs.camera()->center().x, 1.5, 1e-3);
+    const float expect_mid = std::sqrt(14.0f * (3.0f * 16.0f / 9.0f));
+    CHECK_NEAR(fs.camera()->world_width(), expect_mid, 1e-2);
+    CHECK(render_ok(fs, 1.0));
+    CHECK_NEAR(fs.camera()->center().x, 3.0, 1e-4);
+    CHECK_NEAR(fs.camera()->center().y, 1.0, 1e-4);
+    CHECK_NEAR(fs.camera()->world_width(), 3.0 * 16.0 / 9.0, 1e-3);
+    CHECK(render_ok(fs, 0.0));
+    CHECK_NEAR(fs.camera()->center().x, 0.0, 1e-4);
+    CHECK_NEAR(fs.camera()->world_width(), 14.0, 1e-3);
+
+    // 便捷方法 Scene::focus_on
+    Scene fs2(320, 180, 30);
+    auto d = make_circle(1.0f);
+    fs2.add(d);
+    fs2.focus_on(d, 0.2f, 0.5);
+    CHECK(render_ok(fs2, 0.5));
+    CHECK_NEAR(fs2.camera()->world_width(), 2.4f * 16.0f / 9.0f, 1e-3);
+    // 可放进 Succession
+    auto seq = succession(FocusOn(fs2.camera(), d, 0.2f, 1.0, 16.0f / 9.0f),
+                          CameraTo(fs2.camera(), Vec2{0.0f, 0.0f}, 14.0f, 1.0));
+    CHECK_NEAR(seq.duration(), 2.0, 1e-6);
+}
+
+// ---------------------------------------------------------------------------
+// P1-6 MovingCameraScene / ZoomedScene
+// ---------------------------------------------------------------------------
+void test_moving_and_zoomed_scene() {
+    std::printf("[moving/zoomed scene]\n");
+
+    MovingCameraScene ms(320, 180, 30);
+    auto cam = ms.get_moving_camera();
+    CHECK(cam != nullptr && cam == ms.camera());
+    auto sq = make_square(1.0f);
+    sq->move_to(Vec2{2.0f, 0.0f});
+    ms.add(sq);
+    ms.move_camera(Vec2{2.0f, 0.0f}, 4.0f, 1.0);
+    CHECK_NEAR(ms.duration(), 1.0, 1e-6);
+    CHECK(render_ok(ms, 0.5));
+    CHECK_NEAR(cam->center().x, 1.0, 1e-4);
+    CHECK_NEAR(cam->world_width(), std::sqrt(14.0f * 4.0f), 1e-2);
+    CHECK_NEAR(sq->position().x, 2.0, 1e-5);  // 对象坐标不受相机影响
+    CHECK(render_ok(ms, 0.0));
+    CHECK_NEAR(cam->center().x, 0.0, 1e-4);
+    CHECK_NEAR(cam->world_width(), 14.0, 1e-3);
+    CHECK(render_ok(ms, 1.0));
+    CHECK_NEAR(cam->center().x, 2.0, 1e-4);
+    CHECK_NEAR(cam->world_width(), 4.0, 1e-4);
+
+    ms.reset_camera();
+    CHECK_NEAR(cam->center().x, 0.0, 1e-5);
+    CHECK_NEAR(cam->world_width(), 14.0, 1e-4);
+
+    // focus_on
+    MovingCameraScene fs(320, 180, 30);
+    auto sq2 = make_square(1.0f);
+    sq2->move_to(Vec2{-2.0f, 1.0f});
+    fs.add(sq2);
+    fs.focus_on(sq2, 0.5f, 0.5);
+    CHECK(render_ok(fs, 0.5));
+    CHECK_NEAR(fs.camera()->center().x, -2.0, 1e-4);
+    CHECK_NEAR(fs.camera()->center().y, 1.0, 1e-4);
+    // 宽 2、高 2，16:9 下宽 = 2*16/9
+    CHECK_NEAR(fs.camera()->world_width(), 2.0 * 16.0 / 9.0, 1e-3);
+
+    // ZoomedScene：设置窗口 → 激活 → 取景相机宽度按放大倍率计算
+    ZoomedScene zs(240, 160, 30);
+    auto small = make_square(0.6f);
+    small->set_color(WHITE);
+    zs.add(small);
+    zs.set_zoom_window(150, 90, 60, 50);
+    zs.set_zoom_border(WHITE, 2.0f);
+    zs.activate_zooming();
+    CHECK(zs.zooming_active());
+    auto zcam = zs.get_zoomed_camera();
+    CHECK(zcam != nullptr);
+    const float expect_zoom_w = 14.0f * (60.0f / 240.0f) / 2.5f;  // 1.4
+    CHECK_NEAR(zcam->world_width(), expect_zoom_w, 1e-3);
+    CHECK_NEAR(zcam->center().x, 0.0, 1e-6);
+    CHECK(render_ok(zs, 0.0));
+    const int zoom_bright_inside = bright_in(zs.canvas(), 154, 94, 206, 136, 200);
+    CHECK(zoom_bright_inside > 250);  // 0.6 世界单位在放大框里约 26px 宽
+    const auto on_pixels = zs.canvas().pixels();
+
+    // 关闭放大框重画同一帧：窗口外像素必须完全一致，窗口内因放大而不同
+    zs.deactivate_zooming();
+    CHECK(!zs.zooming_active());
+    CHECK(render_ok(zs, 0.0));
+    const auto off_pixels = zs.canvas().pixels();
+    int diff_inside = 0;
+    int diff_outside = 0;
+    for (int y = 0; y < 160; ++y) {
+        for (int x = 0; x < 240; ++x) {
+            const std::size_t i = (static_cast<std::size_t>(y) * 240 + x) * 4;
+            bool differs = false;
+            for (int k = 0; k < 3; ++k) differs = differs || on_pixels[i + k] != off_pixels[i + k];
+            const bool inside = (x >= 150 && x <= 209 && y >= 90 && y <= 139);
+            if (!differs) continue;
+            if (inside) ++diff_inside; else ++diff_outside;
+        }
+    }
+    CHECK(diff_outside == 0);
+    CHECK(diff_inside > 800);
+    // 重新开启放大框后测边框
+    zs.activate_zooming();
+    CHECK(render_ok(zs, 0.0));
+    CHECK(zs.canvas().pixels()[ (static_cast<std::size_t>(90)*240 + 150)*4 ] > 200);
+
+    // 取景相机动画 + 乱序渲染确定性
+    ZoomedScene zs2(240, 160, 30);
+    auto sq3 = make_square(0.6f);
+    sq3->set_color(WHITE);
+    zs2.add(sq3);
+    zs2.set_zoom_window(150, 90, 60, 50);
+    zs2.activate_zooming();
+    zs2.move_zoomed_camera(Vec2{1.0f, 0.5f}, 2.0f, 1.0);
+    CHECK_NEAR(zs2.duration(), 1.0, 1e-6);
+    auto zc2 = zs2.get_zoomed_camera();
+    const float w0 = 14.0f * (60.0f / 240.0f) / 2.5f;
+    CHECK(render_ok(zs2, 0.5));
+    CHECK_NEAR(zc2->center().x, 0.5, 1e-3);
+    CHECK_NEAR(zc2->center().y, 0.25, 1e-3);
+    CHECK_NEAR(zc2->world_width(), std::sqrt(w0 * 2.0f), 1e-2);
+    CHECK(render_ok(zs2, 0.0));
+    CHECK_NEAR(zc2->center().x, 0.0, 1e-4);
+    CHECK_NEAR(zc2->world_width(), w0, 1e-3);
+    CHECK(render_ok(zs2, 1.0));
+    CHECK_NEAR(zc2->center().x, 1.0, 1e-3);
+    CHECK_NEAR(zc2->world_width(), 2.0, 1e-3);
+
+    // 窗口越界自动裁剪，绝不溢出屏幕
+    ZoomedScene zs3(240, 160, 30);
+    auto sq4 = make_square(0.6f);
+    sq4->set_color(WHITE);
+    zs3.add(sq4);
+    zs3.set_zoom_window(220, 140, 80, 80);  // 右下角越界 → 裁成 20×20
+    zs3.activate_zooming();
+    CHECK(render_ok(zs3, 0.0));
+    const auto clipped = zs3.canvas().pixels();
+    zs3.deactivate_zooming();
+    CHECK(render_ok(zs3, 0.0));
+    const auto plain = zs3.canvas().pixels();
+    int outside_diff = 0;
+    for (int y = 0; y < 160; ++y) {
+        for (int x = 0; x < 240; ++x) {
+            const bool inside = (x >= 220 && x <= 239 && y >= 140 && y <= 159);
+            if (inside) continue;
+            const std::size_t i = (static_cast<std::size_t>(y) * 240 + x) * 4;
+            if (clipped[i] != plain[i] || clipped[i + 1] != plain[i + 1] ||
+                clipped[i + 2] != plain[i + 2]) {
+                ++outside_diff;
+            }
+        }
+    }
+    CHECK(outside_diff == 0);
+    CHECK(clipped[(static_cast<std::size_t>(141) * 240 + 221) * 4] > 200);  // 边框落到裁剪后的区域
+
+    // set_zoomed_camera：直接设取景位置 / 宽度，初始快照同步（渲染还原不回跳）
+    ZoomedScene zs4(240, 160, 30);
+    zs4.add(sq4);
+    zs4.set_zoom_window(150, 90, 60, 50);
+    zs4.activate_zooming();
+    zs4.set_zoomed_camera(Vec2{1.0f, -0.5f}, 3.0f);
+    auto zc4 = zs4.get_zoomed_camera();
+    CHECK_NEAR(zc4->center().x, 1.0, 1e-5);
+    CHECK_NEAR(zc4->center().y, -0.5, 1e-5);
+    CHECK_NEAR(zc4->world_width(), 3.0, 1e-4);
+    CHECK(render_ok(zs4, 0.0));
+    CHECK_NEAR(zc4->center().x, 1.0, 1e-5);
+    CHECK_NEAR(zc4->world_width(), 3.0, 1e-4);
+    zs4.move_zoomed_camera(Vec2{2.0f, 0.0f}, 2.0f, 1.0);
+    CHECK(render_ok(zs4, 0.5));
+    CHECK_NEAR(zc4->center().x, 1.5, 1e-3);
+    CHECK_NEAR(zc4->center().y, -0.25, 1e-3);
+    CHECK_NEAR(zc4->world_width(), std::sqrt(6.0f), 1e-2);
+}
+
+// ---------------------------------------------------------------------------
+// P1-1 Write / ShowPartial / ShowPassingFlash
+// ---------------------------------------------------------------------------
+void test_partial_write() {
+    std::printf("[write/partial]\n");
+
+    // Write：文字逐字形显现（t=0 空，中途只有前几个字，t=1 全满）
+    auto formula = std::make_shared<MathText>("E = mc^2", 1.0f);
+    const std::size_t total = formula->fill_groups().size();
+    CHECK(total > 4);
+    Write w(formula, 1.0);
+    CHECK(w.per_glyph());
+    w.interpolate(0.0);
+    CHECK(formula->fill_groups().empty());
+    CHECK_NEAR(formula->draw_progress(), 0.0, 1e-6);
+    w.interpolate(0.3);
+    const std::size_t part = formula->fill_groups().size();
+    CHECK(part > 0 && part < total);
+    CHECK_NEAR(formula->draw_progress(), 0.3, 1e-6);
+    w.interpolate(1.0);
+    CHECK(formula->fill_groups().size() == total);
+    CHECK_NEAR(formula->opacity(), 1.0, 1e-6);
+
+    // Write 对普通路径退化成 Create
+    auto circle = make_circle(0.8f);
+    Write wc(circle, 1.0);
+    CHECK(!wc.per_glyph());
+    wc.interpolate(0.5);
+    CHECK_NEAR(circle->draw_progress(), 0.5, 1e-6);
+    CHECK_NEAR(circle->opacity(), 0.5, 1e-6);
+
+    // 场景中渲染：t=0 全黑，t=0.5 有字，t=1 字数更多（字节数/亮像素增加）
+    Scene ws(240, 120, 30);
+    auto ft = std::make_shared<MathText>("E = mc^2", 1.0f);
+    ws.add(ft);
+    ws.play(Write(ft, 1.0));
+    CHECK(ws.render_frame(kTmp + "/write_0.png", 0.0));
+    const int px0 = bright_in(ws.canvas(), 0, 0, 239, 119);
+    CHECK(px0 == 0);
+    CHECK(ws.render_frame(kTmp + "/write_mid.png", 0.5));
+    const int pxm = bright_in(ws.canvas(), 0, 0, 239, 119);
+    CHECK(pxm > 0);
+    const std::size_t groups_mid = ft->fill_groups().size();
+    CHECK(groups_mid > 0 && groups_mid < total);
+    CHECK(ws.render_frame(kTmp + "/write_1.png", 1.0));
+    const int px1 = bright_in(ws.canvas(), 0, 0, 239, 119);
+    CHECK(px1 > pxm);
+    CHECK(ft->fill_groups().size() == total);
+
+    // ShowPartial：只画 25%~50% 那一段圆弧（圆心 (0,0) r=1，对应第二象限）
+    Scene ss(200, 200, 30);
+    auto arc = make_circle(1.0f);
+    arc->set_fill(false);
+    arc->set_stroke(WHITE, 0.12f);
+    ss.add(arc);
+    ss.play(ShowPartial(arc, 0.25f, 0.5f), 1.0);
+    CHECK(ss.render_frame(kTmp + "/partial.png", 0.5));
+    CHECK_NEAR(arc->draw_start(), 0.25, 1e-6);
+    CHECK_NEAR(arc->draw_progress(), 0.5, 1e-6);
+    CHECK(arc->is_partially_drawn());
+    // 圆心像素 (100,100)，半径约 14.3px；第二象限弧：x<96,y<96 有像素
+    const int q2 = bright_in(ss.canvas(), 84, 84, 96, 96);
+    const int q1 = bright_in(ss.canvas(), 104, 84, 118, 96);
+    const int q3 = bright_in(ss.canvas(), 84, 104, 96, 118);
+    const int q4 = bright_in(ss.canvas(), 104, 104, 118, 118);
+    CHECK(q2 > 0);
+    CHECK(q1 == 0);
+    CHECK(q3 == 0);
+    CHECK(q4 == 0);
+
+    // ShowPassingFlash：滑动窗口 + 淡入淡出（t=0 不可见，中途一段可见，结束消失）
+    Scene ps(200, 200, 30);
+    auto flash = make_circle(1.0f);
+    flash->set_fill(false);
+    flash->set_stroke(WHITE, 0.12f);
+    ps.add(flash);
+    ps.play(ShowPassingFlash(flash, 0.1f, 1.0));
+    CHECK(ps.render_frame(kTmp + "/flash_0.png", 0.0));
+    CHECK(bright_in(ps.canvas(), 0, 0, 199, 199) == 0);  // t=0 空
+    CHECK(ps.render_frame(kTmp + "/flash_mid.png", 0.5));
+    CHECK_NEAR(flash->draw_start(), 0.4, 1e-5);
+    CHECK_NEAR(flash->draw_progress(), 0.5, 1e-5);
+    CHECK_NEAR(flash->opacity(), 1.0, 1e-5);
+    const int mid_px = bright_in(ps.canvas(), 0, 0, 199, 199);
+    CHECK(mid_px > 0);
+    CHECK(ps.render_frame(kTmp + "/flash_1.png", 1.0));
+    CHECK(bright_in(ps.canvas(), 0, 0, 199, 199) == 0);  // 结束淡出
+    CHECK(ps.render_frame(kTmp + "/flash_mid2.png", 0.5));
+    CHECK(bright_in(ps.canvas(), 0, 0, 199, 199) == mid_px);  // 乱序渲染确定性
+}
+
 }  // namespace
 
 int main() {
@@ -702,5 +1122,8 @@ int main() {
     test_table_and_code();
     test_font_switches();
     test_config();
+    test_state_animations();
+    test_moving_and_zoomed_scene();
+    test_partial_write();
     return mathanim_test::summary("test_extensions");
 }
