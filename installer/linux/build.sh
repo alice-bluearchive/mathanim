@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Build the extensionless self-extracting Linux/Termux installer/builder for
-# mathanim. It embeds BOTH the MinGW-w64 Windows SDK payload and the pure C++17
-# source tree, so the resulting portable bash script (no arch-specific binary)
-# can build native programs and render videos on x86_64, aarch64, armv7l, ...
-# Linux and inside Termux (Android).
+# Build the extensionless self-extracting Linux/Termux installer for the
+# mathanim MinGW-w64 SDK (clang/libc++ ABI, for llvm-mingw toolchains such as
+# Termux's llvm-mingw-w64). The output is a portable bash script (works on
+# x86_64, aarch64, armv7l, ... Linux and inside Termux) that only installs
+# headers and link libraries.
 #
 # Usage:
 #   installer/linux/build.sh [--payload DIR] [--output FILE]
 #
 # If --payload is omitted, the payload is taken from
-# dist/mathanim-<ver>-mingw64-slim.zip when present, otherwise assembled from
-# build-mingw/ output in the repository root.
+# dist/mathanim-<ver>-mingw64-clang-slim.zip when present, otherwise assembled
+# from build-mingw-clang/ (or build-mingw/) output in the repository root.
 
 set -euo pipefail
 
@@ -46,8 +46,28 @@ trap cleanup EXIT HUP INT TERM
 STAGE="$TMPDIR_BUILD/payload"
 
 if [ -z "$PAYLOAD_DIR" ]; then
+    CLANG_ZIP="$REPO/dist/mathanim-${VERSION}-mingw64-clang-slim.zip"
     SLIM_ZIP="$REPO/dist/mathanim-${VERSION}-mingw64-slim.zip"
-    if [ -f "$SLIM_ZIP" ]; then
+    if [ -f "$CLANG_ZIP" ]; then
+        mkdir -p "$STAGE"
+        unzip -q "$CLANG_ZIP" -d "$STAGE"
+    elif [ -d "$REPO/build-mingw-clang" ]; then
+        mkdir -p "$STAGE/lib" "$STAGE/bin" "$STAGE/include/mathanim"
+        cp -a "$REPO/include/mathanim/." "$STAGE/include/mathanim/"
+        rm -f "$STAGE/include/mathanim/version.hpp.in"
+        if [ -f "$REPO/build-mingw-clang/generated/mathanim/version.hpp" ]; then
+            cp "$REPO/build-mingw-clang/generated/mathanim/version.hpp" "$STAGE/include/mathanim/version.hpp"
+        fi
+        cp "$REPO/build-mingw-clang/libmathanim.a" "$STAGE/lib/libmathanim.a"
+        cp "$REPO/build-mingw-clang/libmathanim.dll.a" "$STAGE/lib/libmathanim.dll.a"
+        cp "$REPO/build-mingw-clang/libmathanim.dll" "$STAGE/bin/libmathanim.dll"
+        LLVM_MINGW="${LLVM_MINGW_PREFIX:-/opt/llvm-mingw}"
+        for dll in libc++.dll libunwind.dll; do
+            if [ -f "$LLVM_MINGW/x86_64-w64-mingw32/bin/$dll" ]; then
+                cp "$LLVM_MINGW/x86_64-w64-mingw32/bin/$dll" "$STAGE/bin/"
+            fi
+        done
+    elif [ -f "$SLIM_ZIP" ]; then
         mkdir -p "$STAGE"
         unzip -q "$SLIM_ZIP" -d "$STAGE"
     elif [ -d "$REPO/build-mingw" ]; then
@@ -61,7 +81,7 @@ if [ -z "$PAYLOAD_DIR" ]; then
         cp "$REPO/build-mingw/libmathanim.dll.a" "$STAGE/lib/libmathanim.dll.a"
         cp "$REPO/build-mingw/libmathanim.dll" "$STAGE/bin/libmathanim.dll"
     else
-        echo "error: no payload found; run Windows cross build first or pass --payload DIR" >&2
+        echo "error: no payload found; build a MinGW-w64 payload first or pass --payload DIR" >&2
         exit 1
     fi
 else
@@ -70,22 +90,6 @@ else
         echo "error: invalid payload directory: $STAGE (need include/mathanim, lib/libmathanim.a, bin/libmathanim.dll)" >&2
         exit 1
     fi
-fi
-
-# ---- add the pure-C++17 native source tree for cross-arch video builds ----
-NATIVE_STAGE="$STAGE/native"
-if [ ! -d "$NATIVE_STAGE/src" ]; then
-    mkdir -p "$NATIVE_STAGE/include" "$NATIVE_STAGE/generated/mathanim" \
-             "$NATIVE_STAGE/examples" "$NATIVE_STAGE/src"
-    cp -a "$REPO/include/." "$NATIVE_STAGE/include/"
-    cp -a "$REPO/src/." "$NATIVE_STAGE/src/"
-    cp -a "$REPO/examples/." "$NATIVE_STAGE/examples/"
-    cp "$REPO/CMakeLists.txt" "$NATIVE_STAGE/CMakeLists.txt"
-    sed -e 's/@PROJECT_VERSION_MAJOR@/0/g' \
-        -e 's/@PROJECT_VERSION_MINOR@/1/g' \
-        -e 's/@PROJECT_VERSION_PATCH@/0/g' \
-        -e 's/@PROJECT_VERSION@/0.1.0/g' \
-        "$REPO/include/mathanim/version.hpp.in" > "$NATIVE_STAGE/generated/mathanim/version.hpp"
 fi
 
 if [ ! -f "$HERE/install.sh" ]; then
@@ -97,7 +101,7 @@ mkdir -p "$(dirname "$OUTPUT")"
 TMP_OUT="$TMPDIR_BUILD/installer"
 cat "$HERE/install.sh" > "$TMP_OUT"
 printf '\n__MATHANIM_PAYLOAD_BELOW__\n' >> "$TMP_OUT"
-LC_ALL=C tar -czf - -C "$STAGE" include lib bin native >> "$TMP_OUT"
+LC_ALL=C tar -czf - -C "$STAGE" include lib bin >> "$TMP_OUT"
 mv "$TMP_OUT" "$OUTPUT"
 chmod 0755 "$OUTPUT"
 
