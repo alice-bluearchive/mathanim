@@ -5,7 +5,7 @@
 | 文件 | 目标环境 | 安装内容 |
 |---|---|---|
 | `mathanim-0.1.0-linux-installer` | Ubuntu / Debian 等 Linux | `include/mathanim/*.hpp`、`capi.h`、`math/*.hpp`；`lib/libmathanim.a`、`lib/libmathanim.so.0.1.0`，以及 `libmathanim.so.0` / `libmathanim.so` 软链接 |
-| `mathanim-0.1.0-termux-installer` | Termux / Android（llvm-mingw-w64） | 同一套头文件；Windows 交叉库 `lib/libmathanim.a`、`lib/libmathanim.dll.a`，以及 `bin/libmathanim.dll`、`bin/libc++.dll`、`bin/libunwind.dll`；并补齐 `generic-w64-mingw32/include` 中缺失的 UCRT 通用头文件与 `include/c++/v1` 软链接 |
+| `mathanim-0.1.0-termux-installer` | Termux / Android（llvm-mingw-w64） | 同一套头文件；Windows 交叉库 `lib/libmathanim.a`、`lib/libmathanim.dll.a`，以及 `bin/libmathanim.dll`、`bin/libc++.dll`、`bin/libunwind.dll`；并补齐 `generic-w64-mingw32/include` 中缺失的 UCRT 通用头文件/子目录（如 `sdks/`）与 `include/c++/v1` 软链接 |
 
 ## 用法
 
@@ -47,9 +47,9 @@ x86_64-w64-mingw32-clang++ app.cpp -std=c++17 \
 # 动态链接时把 "$ROOT/bin" 下的 *.dll 放到 app.exe 同目录或加入 PATH
 ```
 
-> **为什么安装器要建软链接并修补 `clang`**：三处 Termux 打包差异会导致 `<iostream>` / `mbstate_t` / `corecrt.h` 找不到。
+> **为什么安装器要建软链接并修补 `clang`**：三处 Termux 打包差异会导致 `<iostream>` / `mbstate_t` / `corecrt.h` / `sdks/_mingw_ddk.h` 找不到。
 >
-> 1. Termux 把 libc++ 头文件与 UCRT 通用头文件（`corecrt.h`、`wchar.h` 等）都放在 `opt/llvm-mingw-w64/generic-w64-mingw32/include`，而 `x86_64-w64-mingw32/include` 只有架构相关头文件；同时 clang 只在 `<sysroot>/include/c++/v1` 存在时才启用 libc++ 搜索路径。安装器为缺失的通用头文件及 `include/c++/v1` 建软链接（全部记入卸载清单）。
+> 1. Termux 把 libc++ 头文件与 UCRT 通用头文件/子目录（`corecrt.h`、`wchar.h`、`sdks/`、`sys/` 等）都放在 `opt/llvm-mingw-w64/generic-w64-mingw32/include`，而 `x86_64-w64-mingw32/include` 只有架构相关头文件；同时 clang 只在 `<sysroot>/include/c++/v1` 存在时才启用 libc++ 搜索路径。安装器为缺失的通用头文件、头文件子目录及 `include/c++/v1` 建软链接（全部记入卸载清单）。
 > 2. Termux 把 `opt/llvm-mingw-w64/bin/clang` 软链到系统 `$PREFIX/bin/clang`，其 `x86_64-w64-mingw32-clang++` wrapper 只传 `-target`；`--config-system-dir` 又按默认 triple 查找 `.cfg`，导致 `-stdlib=libc++` 与 `--sysroot` 不生效。安装器把该 `clang` 补丁为补齐 `-target x86_64-w64-mingw32 -stdlib=libc++ -rtlib=compiler-rt -unwindlib=libunwind -fuse-ld=lld --sysroot="$ROOT"` 的脚本（卸载时恢复原软链接），并附带独立的 `mathanim-clang++` 包装器。
 >
 > 若不想重装，手动修复只需执行：
@@ -58,8 +58,10 @@ x86_64-w64-mingw32-clang++ app.cpp -std=c++17 \
 > ROOT="$PREFIX/opt/llvm-mingw-w64/x86_64-w64-mingw32"
 > GEN="$PREFIX/opt/llvm-mingw-w64/generic-w64-mingw32/include"
 > for f in "$GEN"/*; do
->   [ -f "$f" ] || continue
->   [ -e "$ROOT/include/$(basename "$f")" ] || ln -s "$f" "$ROOT/include/$(basename "$f")"
+>   [ -e "$f" ] || [ -L "$f" ] || continue
+>   b="$(basename "$f")"
+>   [ "$b" = "c++" ] && continue
+>   [ -e "$ROOT/include/$b" ] || ln -s "$f" "$ROOT/include/$b"
 > done
 > mkdir -p "$ROOT/include/c++"
 > [ -e "$ROOT/include/c++/v1" ] || ln -s "$GEN/c++/v1" "$ROOT/include/c++/v1"
