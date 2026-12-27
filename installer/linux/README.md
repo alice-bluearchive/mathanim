@@ -5,7 +5,7 @@
 | 文件 | 目标环境 | 安装内容 |
 |---|---|---|
 | `mathanim-0.1.0-linux-installer` | Ubuntu / Debian 等 Linux | `include/mathanim/*.hpp`、`capi.h`、`math/*.hpp`；`lib/libmathanim.a`、`lib/libmathanim.so.0.1.0`，以及 `libmathanim.so.0` / `libmathanim.so` 软链接 |
-| `mathanim-0.1.0-termux-installer` | Termux / Android（llvm-mingw-w64） | 同一套头文件；Windows 交叉库 `lib/libmathanim.a`、`lib/libmathanim.dll.a`，以及 `bin/libmathanim.dll`、`bin/libc++.dll`、`bin/libunwind.dll` |
+| `mathanim-0.1.0-termux-installer` | Termux / Android（llvm-mingw-w64） | 同一套头文件；Windows 交叉库 `lib/libmathanim.a`、`lib/libmathanim.dll.a`，以及 `bin/libmathanim.dll`、`bin/libc++.dll`、`bin/libunwind.dll`；并建立 `include/c++/v1` 软链接指向 Termux 的 libc++ 头文件目录 |
 
 ## 用法
 
@@ -47,7 +47,20 @@ x86_64-w64-mingw32-clang++ app.cpp -std=c++17 \
 # 动态链接时把 "$ROOT/bin" 下的 *.dll 放到 app.exe 同目录或加入 PATH
 ```
 
-> **为什么安装器要修补 `clang`**：Termux 的 `llvm-mingw-w64` 包把 `opt/llvm-mingw-w64/bin/clang` 链接到系统 `$PREFIX/bin/clang`，其 `x86_64-w64-mingw32-clang++` wrapper 只传 `-target`；而 clang 的 `--config-system-dir` 按**默认 target triple** 查找 `.cfg`（在 Termux 上不是 `x86_64-w64-windows-gnu`），因此 `-stdlib=libc++` 与 `--sysroot` 都不会生效，直接调用会报 `'iostream' file not found`。安装器会把 `opt/llvm-mingw-w64/bin/clang` 补丁为自动补齐 `-target x86_64-w64-mingw32 -stdlib=libc++ -rtlib=compiler-rt -unwindlib=libunwind -fuse-ld=lld --sysroot="$ROOT"` 的脚本（卸载时恢复原符号链接），并附带独立的 `mathanim-clang++` 包装器。若不想重装，手动编译只需在原命令里加上 `-target x86_64-w64-mingw32 -stdlib=libc++ -rtlib=compiler-rt -unwindlib=libunwind -fuse-ld=lld --sysroot="$ROOT"` 即可。
+> **为什么安装器要建软链接并修补 `clang`**：两处 Termux 打包差异会导致 `<iostream>` 找不到。
+>
+> 1. Termux 把 libc++ 头文件放在 `opt/llvm-mingw-w64/generic-w64-mingw32/include/c++/v1`，而 clang 只在 `<sysroot>/include/c++/v1` 存在时才把 libc++ 加入头文件搜索路径。安装器建立 `include/c++/v1` 软链接指向该目录（卸载时删除）。
+> 2. Termux 把 `opt/llvm-mingw-w64/bin/clang` 软链到系统 `$PREFIX/bin/clang`，其 `x86_64-w64-mingw32-clang++` wrapper 只传 `-target`；`--config-system-dir` 又按默认 triple 查找 `.cfg`，导致 `-stdlib=libc++` 与 `--sysroot` 不生效。安装器把该 `clang` 补丁为补齐 `-target x86_64-w64-mingw32 -stdlib=libc++ -rtlib=compiler-rt -unwindlib=libunwind -fuse-ld=lld --sysroot="$ROOT"` 的脚本（卸载时恢复原软链接），并附带独立的 `mathanim-clang++` 包装器。
+>
+> 若不想重装，手动修复只需执行：
+>
+> ```bash
+> ROOT="$PREFIX/opt/llvm-mingw-w64/x86_64-w64-mingw32"
+> mkdir -p "$ROOT/include/c++"
+> ln -sfn "$PREFIX/opt/llvm-mingw-w64/generic-w64-mingw32/include/c++/v1" "$ROOT/include/c++/v1"
+> ```
+>
+> 再在编译命令里加上 `-target x86_64-w64-mingw32 -stdlib=libc++ -rtlib=compiler-rt -unwindlib=libunwind -fuse-ld=lld --sysroot="$ROOT"`。
 
 > **ABI 注意**：Termux 安装器的 `.a` / `.dll` 由 llvm-mingw 20251216 `clang++`（libc++，`std::__1`）交叉编译，与 Termux `llvm-mingw-w64` 工具链匹配；不要与 GCC/libstdc++ 版 MinGW 库混用。Linux 安装器的静态/共享库由 GCC 13（libstdc++ ABI）构建，系统 `clang++` 与 `g++` 均可直接链接。
 

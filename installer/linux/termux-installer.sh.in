@@ -35,6 +35,7 @@ mathanim $VERSION Termux 安装器（头文件 + Windows 链接库，clang/libc+
 
 安装内容（面向 llvm-mingw-w64 x86_64-w64-mingw32-clang++）:
   include/mathanim/*.hpp  公共头文件
+  include/c++/v1          指向 Termux libc++ 头文件目录的软链接
   lib/libmathanim.a       静态库（libc++ ABI）
   lib/libmathanim.dll.a   动态库导入库
   bin/libmathanim.dll     动态库本体
@@ -207,6 +208,26 @@ EOF
     cp -f "$WORKDIR/bin/$f" "$bin/$f"
     printf '%s\n' "$bin/$f" >> "$man"
   done
+  # Termux 把 libc++ 头文件放在 generic-w64-mingw32/include/c++/v1，
+  # 而 clang 只在 <sysroot>/include/c++/v1 存在时才加入 libc++ 搜索路径，
+  # 因此建一条软链接即可让 <iostream> 等标准头文件被直接找到。
+  cxxinc=""
+  for d in "$ROOT/../generic-w64-mingw32/include/c++/v1" \
+           "$ROOT/../x86_64-w64-mingw32/include/c++/v1" \
+           "${PREFIX:-}/opt/llvm-mingw-w64/generic-w64-mingw32/include/c++/v1" \
+           "${PREFIX:-}/include/c++/v1"; do
+    if [ -f "$d/iostream" ]; then cxxinc="$(cd "$d" && pwd)"; break; fi
+  done
+  if [ -n "$cxxinc" ]; then
+    link="$ROOT/include/c++/v1"
+    mkdir -p "$(dirname "$link")"
+    if [ -L "$link" ]; then rm -f "$link"; fi
+    if [ ! -e "$link" ]; then
+      ln -s "$cxxinc" "$link"
+      printf '%s\n' "$link" >> "$man"
+      log "libc++ 头文件软链接: $link -> $cxxinc"
+    fi
+  fi
   # Termux 的 llvm-mingw-w64 把 opt/.../bin/clang 软链到系统 clang，
   # 而 clang-target-wrapper.sh 只传 -target：--config-system-dir 按默认
   # triple 查找 cfg，加载不到 x86_64-w64-windows-gnu.cfg，因此缺少
@@ -287,8 +308,8 @@ do_uninstall() {
   rm -f "$man"
   rmdir "$(dirname "$man")" 2>/dev/null || true
   rmdir "$ROOT/share/mathanim" 2>/dev/null || true
-  rmdir "$ROOT/include/mathanim/math" "$ROOT/include/mathanim" "$ROOT/include" \
-    "$ROOT/bin" "$ROOT/lib" 2>/dev/null || true
+  rmdir "$ROOT/include/c++" "$ROOT/include/mathanim/math" "$ROOT/include/mathanim" \
+    "$ROOT/include" "$ROOT/bin" "$ROOT/lib" 2>/dev/null || true
   log "卸载完成。"
 }
 
