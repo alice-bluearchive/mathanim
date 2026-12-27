@@ -1,6 +1,7 @@
 # 构建产物
 build*/
 install*/
+!installer/
 out/
 cmake-build-*/
 

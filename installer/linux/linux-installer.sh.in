@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# mathanim 0.1.0 Linux 一键安装器
+# 像 EasyX 一样自动检测工具链前缀，把头文件与链接库文件放进 include/lib。
+# 纯 bash + coreutils，无架构依赖；支持纯终端、--yes、--dry-run、--uninstall。
+set -eu
+
+VERSION="0.1.0"
+MARKER="__MATHANIM_PAYLOAD_BELOW__"
+ROOT=""
+YES=0
+DRY_RUN=0
+DO_UNINSTALL=0
+WORKDIR=""
+MANIFEST_REL="share/mathanim/mathanim-install-manifest.txt"
+
+usage() {
+  cat <<EOF
+mathanim $VERSION Linux 安装器（头文件 + 链接库）
+
+用法: bash $0 [选项]
+
+选项:
+  --root DIR      指定安装前缀（默认自动检测工具链）
+  --yes           非交互模式，自动选择第一个可写前缀
+  --dry-run       只显示将要安装到的路径，不写入文件
+  --uninstall     卸载本安装器安装的文件（按清单删除）
+  --version       显示版本
+  --help          显示帮助
+
+环境变量:
+  MATHANIM_ROOT   指定安装前缀（等价于 --root）
+  TMPDIR          临时解压目录
+
+安装内容:
+  include/mathanim/*.hpp   公共头文件
+  lib/libmathanim.a        静态库
+  lib/libmathanim.so.0.1.0 动态库本体
+  lib/libmathanim.so.0     软链接 -> libmathanim.so.0.1.0
+  lib/libmathanim.so       软链接 -> libmathanim.so.0
+
+卸载清单: <prefix>/$MANIFEST_REL
+EOF
+}
+
+log()  { printf '[mathanim] %s\n' "$*" >&2; }
+die()  { printf '[mathanim] 错误: %s\n' "$*" >&2; exit 1; }
+
+create_workdir() {
+  if [ -n "${TMPDIR:-}" ] && mkdir -p "$TMPDIR" 2>/dev/null; then
+    WORKDIR="$(mktemp -d "$TMPDIR/mathanim-install.XXXXXX" 2>/dev/null)" && return 0
+  fi
+  for base in "${HOME:-}" /var/tmp /usr/local/tmp /tmp .; do
+    [ -n "$base" ] || continue
+    mkdir -p "$base" 2>/dev/null || continue
+    WORKDIR="$(mktemp -d "$base/mathanim-install.XXXXXX" 2>/dev/null)" && return 0
+  done
+  die "找不到可写的临时目录，请设置 TMPDIR"
+}
+
+cleanup() {
+  if [ -n "$WORKDIR" ] && [ -d "$WORKDIR" ]; then
+    rm -rf "$WORKDIR"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+extract_payload() {
+  create_workdir
+  log "解压内嵌载荷到 $WORKDIR ..."
+  awk -v mark="$MARKER" 'found{print; next} $0==mark{found=1}' "$0" \
+    | base64 -d | tar -xz -C "$WORKDIR" || die "内嵌载荷解压失败"
+  [ -d "$WORKDIR/include/mathanim" ] || die "载荷内容不完整（缺少头文件）"
+}
+
+writable() {
+  [ -d "$1" ] && [ -w "$1" ]
+}
+
+candidate_prefixes() {
+  # 1) 显式指定 / 环境变量
+  if [ -n "$ROOT" ]; then
+    printf '%s\n' "$ROOT"
+    return 0
+  fi
+  # 2) 从 PATH 里的 clang++ / g++ 推断工具链前缀
+  for cc in clang++ g++; do
+    p="$(command -v "$cc" 2>/dev/null || true)"
+    [ -n "$p" ] || continue
+    bindir="$(cd "$(dirname "$p")" && pwd)"
+    case "$bindir" in
+      */bin) cand="$(dirname "$bindir")" ;;
+      *)     cand="$bindir" ;;
+    esac
+    [ "$cand" != "/usr" ] && printf '%s\n' "$cand"
+  done
+  # 3) 常规前缀
+  printf '%s\n' /usr/local "${HOME:-.}/.local"
+}
+
+choose_prefix() {
+  if [ -n "${MATHANIM_ROOT:-}" ] && [ -z "$ROOT" ]; then
+    ROOT="$MATHANIM_ROOT"
+  fi
+  if [ -n "$ROOT" ]; then
+    mkdir -p "$ROOT" 2>/dev/null || die "无法创建目录: $ROOT"
+    return 0
+  fi
+  old_ifs="$IFS"; IFS='
+'
+  seen=""
+  candidates=""
+  for c in $(candidate_prefixes); do
+    case "$seen" in
+      *"|$c|"*) continue ;;
+    esac
+    seen="$seen|$c|"
+    candidates="$candidates$c
+"
+  done
+  IFS="$old_ifs"
+  first=""
+  n=0
+  printf '[mathanim] 检测到的候选安装前缀:\n'
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    mkdir -p "$c" 2>/dev/null || continue
+    if writable "$c"; then
+      n=$((n + 1))
+      [ -z "$first" ] && first="$c"
+      printf '  %d) %s (可写)\n' "$n" "$c"
+    else
+      printf '  -) %s (无写权限)\n' "$c"
+    fi
+  done <<EOF
+$candidates
+EOF
+  [ -n "$first" ] || die "没有可写的安装前缀，请用 --root 指定或使用 sudo"
+  if [ "$YES" = "1" ] || [ "$DRY_RUN" = "1" ]; then
+    ROOT="$first"
+    log "自动选择: $ROOT"
+    return 0
+  fi
+  printf '请选择序号 [1]: '
+  if read -r answer 2>/dev/null && [ -n "$answer" ]; then
+    case "$answer" in
+      ''|*[!0-9]*) die "无效序号: $answer" ;;
+    esac
+    idx=0
+    while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      mkdir -p "$c" 2>/dev/null || continue
+      writable "$c" || continue
+      idx=$((idx + 1))
+      if [ "$idx" = "$answer" ]; then ROOT="$c"; break; fi
+    done <<EOF
+$candidates
+EOF
+    [ -n "$ROOT" ] || die "无效序号: $answer"
+  else
+    ROOT="$first"
+  fi
+  log "使用安装前缀: $ROOT"
+}
+
+do_install() {
+  extract_payload
+  choose_prefix
+  inc="$ROOT/include/mathanim"
+  lib="$ROOT/lib"
+  man="$ROOT/$MANIFEST_REL"
+  log "将安装到 $ROOT"
+  if [ "$DRY_RUN" = "1" ]; then
+    log "[dry-run] 头文件 -> $inc"
+    log "[dry-run] 静态库 -> $lib/libmathanim.a"
+    log "[dry-run] 动态库 -> $lib/libmathanim.so.0.1.0 (+ .so.0, .so 软链接)"
+    return 0
+  fi
+  mkdir -p "$inc" "$lib" "$(dirname "$man")"
+  : > "$man"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    rel="${f#$WORKDIR/include/}"
+    dst="$ROOT/include/$rel"
+    mkdir -p "$(dirname "$dst")"
+    cp -f "$f" "$dst"
+    printf '%s\n' "$dst" >> "$man"
+  done <<EOF
+$(find "$WORKDIR/include/mathanim" -type f | sort)
+EOF
+  for f in libmathanim.a libmathanim.so.0.1.0; do
+    cp -f "$WORKDIR/lib/$f" "$lib/$f"
+    printf '%s\n' "$lib/$f" >> "$man"
+  done
+  ln -sfn libmathanim.so.0.1.0 "$lib/libmathanim.so.0"
+  ln -sfn libmathanim.so.0 "$lib/libmathanim.so"
+  printf '%s\n' "$lib/libmathanim.so.0" >> "$man"
+  printf '%s\n' "$lib/libmathanim.so" >> "$man"
+  log "安装完成。"
+  cat <<EOF
+编译示例（clang++ 或 g++ 均可）:
+  clang++ app.cpp -std=c++17 -I"$inc" "$lib/libmathanim.a" -o app
+  # 或动态链接（运行时需能找到 $lib）:
+  clang++ app.cpp -std=c++17 -I"$inc" -L"$lib" -lmathanim -Wl,-rpath,"$lib" -o app
+EOF
+}
+
+do_uninstall() {
+  if [ -n "${MATHANIM_ROOT:-}" ] && [ -z "$ROOT" ]; then ROOT="$MATHANIM_ROOT"; fi
+  if [ -z "$ROOT" ]; then
+    for c in $(candidate_prefixes); do
+      if [ -f "$c/$MANIFEST_REL" ]; then ROOT="$c"; break; fi
+    done
+  fi
+  [ -n "$ROOT" ] || die "找不到安装清单，请指定 --root"
+  man="$ROOT/$MANIFEST_REL"
+  [ -f "$man" ] || die "找不到卸载清单: $man"
+  log "从 $ROOT 卸载 ..."
+  if [ "$DRY_RUN" = "1" ]; then
+    sed 's/^/[dry-run] 删除 /' "$man"
+    return 0
+  fi
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    rm -f "$f"
+  done < "$man"
+  rm -f "$man"
+  rmdir "$(dirname "$man")" 2>/dev/null || true
+  rmdir "$ROOT/share/mathanim" 2>/dev/null || true
+  log "卸载完成。"
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root)        [ $# -ge 2 ] || die "--root 需要参数"; ROOT="$2"; shift 2 ;;
+    --yes|-y)      YES=1; shift ;;
+    --dry-run)     DRY_RUN=1; shift ;;
+    --uninstall)   DO_UNINSTALL=1; shift ;;
+    --version|-V)  echo "mathanim $VERSION"; exit 0 ;;
+    --help|-h)     usage; exit 0 ;;
+    *)             die "未知参数: $1（用 --help 查看用法）" ;;
+  esac
+done
+
+if [ "$DO_UNINSTALL" = "1" ]; then do_uninstall; else do_install; fi
+exit 0
+
+__MATHANIM_PAYLOAD_BELOW__
