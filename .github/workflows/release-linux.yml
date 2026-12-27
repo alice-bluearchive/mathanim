@@ -1,0 +1,67 @@
+name: release-linux
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git \
+                                  python3 ffmpeg fonts-noto-cjk dpkg-dev
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j "$(nproc)"
+
+      - name: Test
+        run: |
+          ctest --test-dir build --output-on-failure
+          MATHANIM_QUIET=1 ./build/test_new_features
+
+      - name: Install and downstream find_package check
+        run: |
+          cmake --install build --prefix "$PWD/install"
+          cmake -S tests/downstream -B build/ds -G Ninja -DCMAKE_PREFIX_PATH="$PWD/install"
+          cmake --build build/ds
+
+      - name: Package TGZ / DEB
+        run: |
+          cpack -G "TGZ;DEB" --config build/CPackConfig.cmake -B dist
+          sha256sum dist/mathanim-0.1.0-linux-x86_64.tar.gz \
+                    dist/mathanim_0.1.0_amd64.deb > dist/SHA256SUMS.linux
+          dpkg-deb -I dist/mathanim_0.1.0_amd64.deb
+
+      - name: Upload to Release v0.1.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view v0.1.0 || gh release create v0.1.0 \
+            --title "mathanim v0.1.0" --notes "Linux + Windows packages"
+          gh release upload v0.1.0 \
+            dist/mathanim-0.1.0-linux-x86_64.tar.gz \
+            dist/mathanim_0.1.0_amd64.deb \
+            dist/SHA256SUMS.linux \
+            --clobber
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mathanim-linux-release
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/SHA256SUMS.linux
+          if-no-files-found: error
