@@ -207,32 +207,53 @@ EOF
     cp -f "$WORKDIR/bin/$f" "$bin/$f"
     printf '%s\n' "$bin/$f" >> "$man"
   done
-  # Termux 的 llvm-mingw-w64 把 opt/.../bin/clang 链接到系统 clang，
-  # wrapper 只传 -target，未带 --sysroot/--config-system-dir，导致找不到 <iostream>。
-  # 附带一个补齐参数的编译器包装器，开箱即用。
-  cfgdir="$(cd "$ROOT/../bin" 2>/dev/null && pwd || true)"
+  # Termux 的 llvm-mingw-w64 把 opt/.../bin/clang 软链到系统 clang，
+  # 而 clang-target-wrapper.sh 只传 -target：--config-system-dir 按默认
+  # triple 查找 cfg，加载不到 x86_64-w64-windows-gnu.cfg，因此缺少
+  # -stdlib=libc++ / --sysroot，导致 <iostream> file not found。
+  # 修补 opt/.../bin/clang 为补齐参数的包装脚本，让原版
+  # x86_64-w64-mingw32-clang++ 直接可用；卸载时恢复原软链接。
+  toolbin="$(cd "$ROOT/../bin" 2>/dev/null && pwd || true)"
+  clang_link="$toolbin/clang"
+  clang_bak="$toolbin/.clang.mathanim-target"
+  if [ -n "$toolbin" ] && { [ -L "$clang_link" ] || [ -f "$clang_bak" ]; }; then
+    if [ -L "$clang_link" ]; then
+      printf '%s\n' "$(readlink -f "$clang_link")" > "$clang_bak"
+      rm -f "$clang_link"
+    fi
+    host_clang="$(cat "$clang_bak")"
+    cat > "$clang_link" <<CEOF
+#!/bin/sh
+# mathanim $VERSION: 为 Termux llvm-mingw-w64 补齐 sysroot 与 libc++ 参数
+exec "$host_clang" --start-no-unused-arguments -target x86_64-w64-mingw32 \\
+  -stdlib=libc++ -rtlib=compiler-rt -unwindlib=libunwind -fuse-ld=lld \\
+  --sysroot="$ROOT" --end-no-unused-arguments "\$@"
+CEOF
+    chmod 755 "$clang_link"
+    printf '%s\n' "$clang_link" >> "$man"
+    printf '%s\n' "$clang_bak" >> "$man"
+  fi
+  # 同时提供独立的 mathanim-clang++ 包装器，便于在任意前缀下使用
   cc_path="x86_64-w64-mingw32-clang++"
   if [ -x "${PREFIX:-}/bin/x86_64-w64-mingw32-clang++" ]; then
     cc_path="${PREFIX}/bin/x86_64-w64-mingw32-clang++"
   fi
   wrapper="$bin/mathanim-clang++"
-  extra_flags="--sysroot=\"$ROOT\""
-  if [ -n "$cfgdir" ] && [ -f "$cfgdir/mingw32-common.cfg" ]; then
-    extra_flags="$extra_flags --config-system-dir=\"$cfgdir\""
-  fi
   cat > "$wrapper" <<WEOF
 #!/usr/bin/env bash
-# mathanim $VERSION Termux 交叉编译包装器：补齐 llvm-mingw-w64 sysroot 与 cfg
-exec "$cc_path" $extra_flags "\$@"
+# mathanim $VERSION Termux 交叉编译包装器：补齐 llvm-mingw-w64 sysroot 与 libc++
+exec "$cc_path" --start-no-unused-arguments -target x86_64-w64-mingw32 \\
+  -stdlib=libc++ -rtlib=compiler-rt -unwindlib=libunwind -fuse-ld=lld \\
+  --sysroot="$ROOT" --end-no-unused-arguments "\$@"
 WEOF
   chmod 755 "$wrapper"
   printf '%s\n' "$wrapper" >> "$man"
   log "安装完成。"
   cat <<EOF
 编译示例（Termux llvm-mingw-w64，clang/libc++ ABI）:
-  "$wrapper" app.cpp -std=c++17 \\
-    -I"$inc" "$lib/libmathanim.a" -static -o app.exe
-  # 或把 "$bin" 加入 PATH 后直接用 mathanim-clang++
+  x86_64-w64-mingw32-clang++ app.cpp -std=c++17 \\
+    -I"$ROOT/include" "$lib/libmathanim.a" -static -o app.exe
+  # 或用安装器附带的包装器: "$wrapper" app.cpp -std=c++17 ...
   # 动态链接时需把 "$bin" 下的 *.dll 放到 app.exe 同目录，或把该目录加入 PATH
 EOF
 }
@@ -252,13 +273,22 @@ do_uninstall() {
     sed 's/^/[dry-run] 删除 /' "$man"
     return 0
   fi
+  # 先记下被补丁替换的 opt/.../bin/clang 原目标，清单全部删除后再恢复软链接
+  clang_bak="$(cd "$ROOT/../bin" 2>/dev/null && pwd || true)/.clang.mathanim-target"
+  host_clang=""
+  if [ -f "$clang_bak" ]; then host_clang="$(cat "$clang_bak")"; fi
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     rm -f "$f"
   done < "$man"
+  if [ -n "$host_clang" ]; then
+    ln -sfn "$host_clang" "$(dirname "$clang_bak")/clang"
+  fi
   rm -f "$man"
   rmdir "$(dirname "$man")" 2>/dev/null || true
   rmdir "$ROOT/share/mathanim" 2>/dev/null || true
+  rmdir "$ROOT/include/mathanim/math" "$ROOT/include/mathanim" "$ROOT/include" \
+    "$ROOT/bin" "$ROOT/lib" 2>/dev/null || true
   log "卸载完成。"
 }
 
