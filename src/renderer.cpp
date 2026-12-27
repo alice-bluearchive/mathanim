@@ -21,7 +21,7 @@ Color fog_color(Color c, const Color& bg, float k) {
 
 }  // namespace
 
-void Renderer::render(const std::vector<MobjectPtr>& objects, Canvas& canvas) const {
+void Renderer::render(const std::vector<MobjectPtr>& objects, ICanvas& canvas) const {
     std::vector<Primitive3D> batch;
 
     auto flush = [&]() {

@@ -5,13 +5,15 @@
 #include <vector>
 
 #include "mathanim/canvas.hpp"
+#include "mathanim/icanvas.hpp"
 #include "mathanim/mobject.hpp"
 
 namespace mathanim {
 
 // ---------------------------------------------------------------------------
-// 渲染器：把场景里的对象画到 Canvas 上
+// 渲染器：把场景里的对象画到 ICanvas 上
 //
+//   只依赖 ICanvas 抽象接口，因此可切换不同后端（软件光栅化 / 未来的 Skia / GL）。
 //   2D 对象照旧逐个 draw_mobject；所有 Object3D 拆成 Primitive3D 放进同一个
 //   批次，按相机深度从远到近全局排序后统一绘制（画家算法），所以不同 3D 对象
 //   之间也能正确互相遮挡（例如穿过立方体的空间曲线）。
@@ -21,7 +23,7 @@ class MATHANIM_API Renderer {
 public:
     Renderer() = default;
 
-    void render(const std::vector<MobjectPtr>& objects, Canvas& canvas) const;
+    void render(const std::vector<MobjectPtr>& objects, ICanvas& canvas) const;
 
     /// 背景色（深度雾化时颜色向它插值）
     void set_background(const Color& c) { background_ = c; }

@@ -23,7 +23,7 @@
 | P2-2 | ◐ 更完整 LaTeX 与复杂文字 shaping（宏 / RTL / 阿拉伯连接形已做；GSUB/GPOS/MATH 表未做） | P2 | text / truetype | 高 |
 | ~~P2-3~~ | ✅ StreamLines 流线（基于 VectorField 积分） | P2 | axes | 中 |
 | ~~P3-1~~ | ✅ macOS 平台适配代码 / CI / Homebrew（待 mac 机器或 CI 验证） | P3 | CMake / paths.hpp | 中 |
-| P3-2 | ❌ 可选 OpenGL / Skia 渲染后端（未实现，仍为软件光栅化） | P3 | canvas / renderer / CMake | 高 |
+| P3-2 | ◐ 可选 OpenGL / Skia 渲染后端（已抽 `ICanvas` 抽象接口，`Canvas`/软件后端为默认实现；`MATHANIM_RENDER_BACKEND` 选项与 GL/Skia 后端未做） | P3 | canvas / renderer / CMake | 高 |
 | ~~P3-3~~ | ✅ Python / Jupyter 生态（C ABI + ctypes + `%%manim` magic） | P3 | 新目录 / 打包 | 中高 |
 | ~~P3-4~~ | ✅ 导出扩展：GIF / WebM、透明通道、帧序列断点续渲 | P3 | png / scene | 中 |
 
@@ -197,7 +197,10 @@
 - **做法**：用 `#if defined(__APPLE__)` 走 `_NSGetExecutablePath` 与 `~/Library/Application Support/mathanim/fonts`；CI 加 `macos-latest` 跑 `cmake --build && ctest`。
 - **验收**：macOS 上 5 套测试全过、示例能找到 KaTeX 字体；打出的 dmg 安装后下游 `find_package(mathanim)` 可用。
 
-### [ ] P3-2　可选 OpenGL / Skia 渲染后端
+### [~] P3-2　可选 OpenGL / Skia 渲染后端
+> 进展（本步）：已新增 `include/mathanim/icanvas.hpp`（`ICanvas` 纯虚接口：`width/height/clear/fill_contours/stroke_path/draw_mobject/pixels`），
+> `Canvas : public ICanvas` 作默认软件实现，`Renderer::render` 改为接收 `ICanvas&`；已 `ctest` 6/6、`test_new_features` 391 checks 回归通过。
+> **仍待做**：`MATHANIM_RENDER_BACKEND=software|skia|gl` 选项与真实 GL/Skia 后端实现。
 - **目标**：把 `Canvas` 抽象成接口，允许切换 GPU / Skia 后端以提速高分辨率导出，默认仍为软件光栅化（零依赖）。
 - **改动位置**：`include/mathanim/canvas.hpp`、`src/renderer.cpp`、`CMakeLists.txt`（`MATHANIM_RENDER_BACKEND=software|skia|gl`）。
 - **做法**：抽 `ICanvas` 虚接口（clear / fill_contours / stroke_path / draw_image / pixels），`SoftwareCanvas` 为现有实现；`Renderer` 持 `unique_ptr<ICanvas>`；新增后端在独立 TU 中编译。

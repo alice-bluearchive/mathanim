@@ -35,3 +35,7 @@ tmp/
 # 工作区元数据（WorkBuddy 内部笔记）
 .workbuddy/
 *.miora
+
+# 本地 IDE / 安全扫描产物
+.security/
+.codeartsdoer/

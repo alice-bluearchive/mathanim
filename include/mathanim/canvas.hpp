@@ -6,27 +6,28 @@
 
 #include "mathanim/color.hpp"
 #include "mathanim/export.hpp"
+#include "mathanim/icanvas.hpp"
 #include "mathanim/mobject.hpp"
 
 namespace mathanim {
 
 // ---------------------------------------------------------------------------
-// 软件光栅化器（阶段 1 的"渲染导出层"）
+// 软件光栅化器（阶段 1 的"渲染导出层"，也是 ICanvas 的默认实现）
 //
 //   不依赖 Skia / SDL2：自己实现抗锯齿多边形填充与描边，
 //   再用内置的 PNG 编码器输出图片。这样库是零第三方依赖的，
-//   后续要换 Skia 只需替换本文件对应的实现。
+//   后续要换 Skia / OpenGL 只需另写一个 ICanvas 实现（见 icanvas.hpp）。
 //
 //   坐标系：世界坐标 y 向上，单位任意；像素坐标 y 向下。
 // ---------------------------------------------------------------------------
-class MATHANIM_API Canvas {
+class MATHANIM_API Canvas : public ICanvas {
 public:
     explicit Canvas(int width = 1280, int height = 720, const Color& background = BLACK);
 
-    int width() const { return width_; }
-    int height() const { return height_; }
+    int width() const override { return width_; }
+    int height() const override { return height_; }
 
-    void clear(const Color& background);
+    void clear(const Color& background) override;
 
     /// 设置视口：world_width 个世界单位铺满画面宽度，center 为画面中心的世界坐标
     void set_viewport(const Vec2& center, float world_width);
@@ -37,13 +38,13 @@ public:
     /// 抗锯齿填充多边形
     void fill_polygon(const std::vector<Vec2>& pts, const Color& color);
     /// 抗锯齿填充多组轮廓（even-odd 规则：外轮廓 + 孔洞）
-    void fill_contours(const ContourGroup& contours, const Color& color);
+    void fill_contours(const ContourGroup& contours, const Color& color) override;
     /// 抗锯齿描边折线
     void stroke_path(const std::vector<Vec2>& pts, float width, const Color& color,
-                     bool closed = false);
+                     bool closed = false) override;
 
     /// 画一个对象（含子对象）
-    void draw_mobject(const Mobject& m);
+    void draw_mobject(const Mobject& m) override;
 
     /// 把另一张同格式画布的像素块贴到本画布像素坐标 (dst_x, dst_y)（RGBA 覆盖，越界裁剪）
     void blit(const Canvas& src, int dst_x, int dst_y);
@@ -58,7 +59,7 @@ public:
     std::vector<std::uint8_t> to_idat_zlib() const;
 
     /// 像素数据（RGBA8，长度 = w*h*4）
-    const std::vector<std::uint8_t>& pixels() const { return pixels_; }
+    const std::vector<std::uint8_t>& pixels() const override { return pixels_; }
     /// 画布是否带透明通道（背景 alpha < 1）；导出 PNG/APNG 时自动用 RGBA 编码
     bool transparent() const { return transparent_; }
 

@@ -1348,9 +1348,9 @@ PNG 编码器也做过独立校验：用 Python 的 `zlib` 解码本库输出的
 
 ## 后续计划
 
-* **P3-2 渲染后端**：抽 `ICanvas` 接口（`clear / fill_contours / stroke_path / draw_image / pixels`），
-  `SoftwareCanvas` 为默认实现，新增 `MATHANIM_RENDER_BACKEND=software|skia|gl` 选项；GPU 后端需在独立 TU 中编译，
-  与软件后端逐像素/视觉一致性对比后再切换。
+* **P3-2 渲染后端**：~~抽 `ICanvas` 接口~~ ✅ 已新增 `include/mathanim/icanvas.hpp`（`ICanvas` 纯虚接口：`width/height/clear/fill_contours/stroke_path/draw_mobject/pixels`），
+  `Canvas : public ICanvas` 作默认软件实现，`Renderer::render` 已改为接收 `ICanvas&`（`ctest` 6/6 回归通过）。
+  剩余：新增 `MATHANIM_RENDER_BACKEND=software|skia|gl` 选项与真实 GL/Skia 后端实现；GPU 后端需在独立 TU 中编译，与软件后端逐像素/视觉一致性对比后再切换。
 * **P2-2 剩余**：TrueType `GSUB`（连字/字形替换）、`GPOS`（字距）、OpenType `MATH`（断连/伸缩表）解析；
   当前自带 KaTeX 字体子集不含这些表，需换完整数学字体（如 Latin Modern Math / STIX Two Math）验证。
 * **实机验证**：在装有 SDL2 的机器验证 `render_preview()` 窗口交互；在 macOS / GitHub Actions 上验证 dmg 打包、

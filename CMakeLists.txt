@@ -62,6 +62,7 @@ set(MATHANIM_PUBLIC_HEADERS
     include/mathanim/easing.hpp
     include/mathanim/animation.hpp
     include/mathanim/timeline.hpp
+    include/mathanim/icanvas.hpp
     include/mathanim/canvas.hpp
     include/mathanim/png.hpp
     include/mathanim/renderer.hpp

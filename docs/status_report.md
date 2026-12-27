@@ -8,7 +8,7 @@
 
 ## 一、总体结论
 
-**代码与测试已就绪**：12 项待办中 10 项完成、1 项部分完成（P2-2 的 OpenType 字形表未做）、1 项未实现（P3-2 OpenGL/Skia 后端）。`ctest` 6/6 全过，`test_new_features` 391 条断言 0 失败，Windows MSI 已重新打包，代码已推送 GitHub。
+**代码与测试已就绪**：12 项待办中 10 项完成、2 项部分完成（P3-2 已抽 `ICanvas` 抽象接口、`Canvas` 为默认软件实现，但 `MATHANIM_RENDER_BACKEND` 与 GL/Skia 后端未做；P2-2 的 OpenType GSUB/GPOS/MATH 表未做）。`ctest` 6/6 全过，`test_new_features` 391 条断言 0 失败，Windows MSI 已重新打包，代码已推送 GitHub。
 
 **剩余关键工作不在代码，而在发布与实机验证**：把新 MSI 上传到 GitHub Release `v0.1.0`；由云端 Linux 重新构建并发布含本轮新增内容的 TGZ / DEB；在有 SDL2 / macOS 的环境验证两个可选分支。
 
@@ -93,7 +93,7 @@
 | P2-2 | 更完整 LaTeX 与 shaping | ◐ 部分 | 宏 + RTL/阿拉伯/连字已完成；**GSUB/GPOS/MATH 表未做** |
 | P2-3 | StreamLines | ✅ | `axes.cpp`；旋转场同心圆误差、静态场/零场安全 |
 | P3-1 | macOS 验证与打包 | ✅ 代码/CI | 待 macOS 机器或 CI runner 实机验证 |
-| P3-2 | OpenGL / Skia 后端 | ❌ 未做 | 仍为软件光栅化，未抽 `ICanvas` 接口 |
+| P3-2 | OpenGL / Skia 后端 | ◐ 部分 | 已抽 `ICanvas` 抽象接口（`icanvas.hpp`），`Canvas` 为默认软件实现、`Renderer` 依赖接口；`MATHANIM_RENDER_BACKEND` 与 GL/Skia 实现未做 |
 | P3-3 | Python / Jupyter | ✅ | C ABI + ctypes + magic，本机 Python 3.13 验证 |
 | P3-4 | GIF / WebM / 透明 / 断点续渲 | ✅ | 自研 GIF + 透明 RGBA + resume；修复 LZW 码宽 off-by-one |
 
@@ -131,7 +131,7 @@ GIF: ffmpeg 解码无 LZW 错误，画面正常
 
 ## 五、未完成与残留
 
-1. **P3-2 OpenGL / Skia 可选渲染后端**：未实现。要做需先抽 `ICanvas` 虚接口（`clear / fill_contours / stroke_path / draw_image / pixels`），`SoftwareCanvas` 为默认实现，再加 `MATHANIM_RENDER_BACKEND=software|skia|gl`，并做视觉一致性对比。
+1. **P3-2 OpenGL / Skia 可选渲染后端**：第一步已做——抽出 `ICanvas` 纯虚接口（`include/mathanim/icanvas.hpp`：`width/height/clear/fill_contours/stroke_path/draw_mobject/pixels`），`Canvas : public ICanvas` 作默认软件实现，`Renderer::render` 改为接收 `ICanvas&`，6/6 回归通过。**仍待做**：新增 `MATHANIM_RENDER_BACKEND=software|skia|gl` 选项与真实 GL/Skia 后端实现（独立 TU 中编译），并做视觉一致性对比。
 2. **P2-2 GSUB / GPOS / OpenType MATH 表**：未实现。自带 KaTeX 字体子集不含这些表；当前 shaping 由内置规则 + Unicode 呈现形完成。若要完整连字/字距/数学断连，需换完整数学字体（Latin Modern Math / STIX Two Math）并加表解析。
 3. **P0-1 / P3-1 实机验证**：SDL2 窗口交互、macOS 构建与 dmg 产物需在有对应环境的机器或 GitHub Actions 上验证。
 
@@ -147,7 +147,7 @@ GIF: ffmpeg 解码无 LZW 错误，画面正常
 
 ### 中低优先级（功能增强）
 
-- [ ] P3-2：抽 `ICanvas` 接口并实现 OpenGL / Skia 后端。
+- [ ] P3-2：~~抽 `ICanvas` 接口~~ ✅；剩余实现 `MATHANIM_RENDER_BACKEND` 选项与 OpenGL / Skia 后端。
 - [ ] P2-2 剩余：TrueType `GSUB`/`GPOS`/`MATH` 表解析与完整数学字体验证。
 - [ ] Python 绑定补齐本轮新增 API：3D、视口、音频、SVG/PNG 导入、流线。
 - [ ] 3D 进阶：任意三角网格、精确深度缓冲（透明面/复杂相交）、锁定 3D 轴组合镜头。
