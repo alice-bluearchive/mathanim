@@ -208,14 +208,33 @@ EOF
     cp -f "$WORKDIR/bin/$f" "$bin/$f"
     printf '%s\n' "$bin/$f" >> "$man"
   done
-  # Termux 把 libc++ 头文件放在 generic-w64-mingw32/include/c++/v1，
-  # 而 clang 只在 <sysroot>/include/c++/v1 存在时才加入 libc++ 搜索路径，
-  # 因此建一条软链接即可让 <iostream> 等标准头文件被直接找到。
+  # Termux 把 libc++ 头文件与 UCRT 通用头文件（corecrt.h 等）都放在
+  # generic-w64-mingw32/include，而 arch 目录只有架构相关头文件。
+  # clang 只在 <sysroot>/include/c++/v1 存在时才启用 libc++ 搜索路径，
+  # 因此为缺失的通用头文件与 c++/v1 建软链接，全部记入卸载清单。
+  geninc=""
+  for d in "$ROOT/../generic-w64-mingw32/include" \
+           "${PREFIX:-}/opt/llvm-mingw-w64/generic-w64-mingw32/include"; do
+    if [ -f "$d/corecrt.h" ]; then geninc="$(cd "$d" && pwd)"; break; fi
+  done
+  if [ -n "$geninc" ]; then
+    n=0
+    for f in "$geninc"/*; do
+      [ -f "$f" ] || continue
+      b="$(basename "$f")"
+      dst="$ROOT/include/$b"
+      if [ -e "$dst" ] || [ -L "$dst" ]; then continue; fi
+      ln -s "$f" "$dst"
+      printf '%s\n' "$dst" >> "$man"
+      n=$((n + 1))
+    done
+    log "补齐 UCRT 通用头文件软链接: $n 个 <- $geninc"
+  fi
   cxxinc=""
-  for d in "$ROOT/../generic-w64-mingw32/include/c++/v1" \
+  for d in "$geninc/c++/v1" "$ROOT/../generic-w64-mingw32/include/c++/v1" \
            "$ROOT/../x86_64-w64-mingw32/include/c++/v1" \
-           "${PREFIX:-}/opt/llvm-mingw-w64/generic-w64-mingw32/include/c++/v1" \
            "${PREFIX:-}/include/c++/v1"; do
+    [ -n "$d" ] || continue
     if [ -f "$d/iostream" ]; then cxxinc="$(cd "$d" && pwd)"; break; fi
   done
   if [ -n "$cxxinc" ]; then
