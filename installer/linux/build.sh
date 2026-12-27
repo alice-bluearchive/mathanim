@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 生成 mathanim 0.1.0 的 Linux 与 Termux 两个单文件一键安装器
+# 生成 mathanim 0.1.0 的 Linux、Termux 交叉编译与 Termux 原生三个单文件一键安装器
 # 用法: bash installer/linux/build.sh [仓库根目录]
 set -euo pipefail
 
@@ -8,6 +8,8 @@ cd "$REPO"
 
 LINUX_BUILD="${LINUX_BUILD:-build-gcc}"
 MINGW_BUILD="${MINGW_BUILD:-build-mingw-clang}"
+ANDROID_ARM64_BUILD="${ANDROID_ARM64_BUILD:-build-android-arm64}"
+ANDROID_X86_64_BUILD="${ANDROID_X86_64_BUILD:-build-android-x86_64}"
 LLVM_MINGW="${LLVM_MINGW:-/opt/llvm-mingw}"
 OUT_DIR="${OUT_DIR:-dist}"
 VERSION="0.1.0"
@@ -20,6 +22,10 @@ for req in \
   "$MINGW_BUILD/libmathanim.dll" \
   "$LLVM_MINGW/x86_64-w64-mingw32/bin/libc++.dll" \
   "$LLVM_MINGW/x86_64-w64-mingw32/bin/libunwind.dll" \
+  "$ANDROID_ARM64_BUILD/libmathanim.a" \
+  "$ANDROID_ARM64_BUILD/libmathanim.so" \
+  "$ANDROID_X86_64_BUILD/libmathanim.a" \
+  "$ANDROID_X86_64_BUILD/libmathanim.so" \
   "$LINUX_BUILD/generated/mathanim/version.hpp"; do
   [ -f "$req" ] || { echo "缺少构建产物: $req" >&2; exit 1; }
 done
@@ -39,6 +45,10 @@ build_payload() {
   if [ "$kind" = "linux" ]; then
     cp -f "$LINUX_BUILD/libmathanim.a" "$dir/lib/"
     cp -f "$LINUX_BUILD/libmathanim.so.0.1.0" "$dir/lib/"
+  elif [ "$kind" = "termux-native" ]; then
+    mkdir -p "$dir/lib/android-arm64" "$dir/lib/android-x86_64"
+    cp -f "$ANDROID_ARM64_BUILD/libmathanim.a" "$ANDROID_ARM64_BUILD/libmathanim.so" "$dir/lib/android-arm64/"
+    cp -f "$ANDROID_X86_64_BUILD/libmathanim.a" "$ANDROID_X86_64_BUILD/libmathanim.so" "$dir/lib/android-x86_64/"
   else
     cp -f "$MINGW_BUILD/libmathanim.a" "$dir/lib/"
     cp -f "$MINGW_BUILD/libmathanim.dll.a" "$dir/lib/"
@@ -60,5 +70,7 @@ emit() {
 
 build_payload linux
 build_payload termux
+build_payload termux-native
 emit linux installer/linux/linux-installer.sh.in "$OUT_DIR/mathanim-$VERSION-linux-installer"
 emit termux installer/linux/termux-installer.sh.in "$OUT_DIR/mathanim-$VERSION-termux-installer"
+emit termux-native installer/linux/termux-native-installer.sh.in "$OUT_DIR/mathanim-$VERSION-termux-native-installer"
