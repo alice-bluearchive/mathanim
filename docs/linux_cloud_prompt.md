@@ -1,6 +1,6 @@
 # 云端 Linux 代理提示词（构建 / 测试 / 打包 / 发布）
 
-> 适用对象：已有 `mathanim` 仓库的 Linux 云端代理；**第一步必须先同步到最新提交 `1ade500`**（旧工作区还没有本轮新增代码）。
+> 适用对象：已有 `mathanim` 仓库的 Linux 云端代理；**第一步必须先同步到最新提交 `09af259`**（旧工作区还没有本轮新增代码）。
 > 当前版本 v0.1.0；目标产物：含本轮全部新增能力的 `dist/mathanim-0.1.0-linux-x86_64.tar.gz` 与 `dist/mathanim_0.1.0_amd64.deb`。
 
 ## 0. 环境依赖
@@ -19,7 +19,7 @@ cmake --version && g++ --version
 
 ## 1. 先更新仓库到最新提交（关键！）
 
-你本地的仓库**可能还是旧版**，务必先同步并确认 HEAD 为 `1ade500`（或更新）：
+你本地的仓库**可能还是旧版**，务必先同步并确认 HEAD 为 `09af259`（或更新）：
 
 ```bash
 cd mathanim                                  # 或你已有的仓库路径
@@ -27,7 +27,7 @@ git fetch origin
 git status -sb                               # 先看有没有本地未提交改动
 git pull --rebase origin main                # 有本地改动先 stash，避免冲突
 git log --oneline -5
-git rev-parse HEAD                           # 应等于 1ade500... 或更新的提交
+git rev-parse HEAD                           # 应等于 09af259... 或更新的提交
 ```
 
 必须确认以下文件存在（它们是本轮新增，缺任一即说明没更新到位）：
@@ -143,7 +143,7 @@ git push origin main
 ## 6. 回传验收清单
 
 请把以下结果写进最终回复：
-1. `git rev-parse HEAD` 与 `git log --oneline -3`（确认至少到 `1ade500`，不是旧提交）；
+1. `git rev-parse HEAD` 与 `git log --oneline -3`（确认至少到 `09af259`，不是旧提交）；
 2. `ctest` 末尾的 `100% tests passed, 0 tests failed out of 6`；
 3. `ls -lh dist/` 与 `sha256sum` 输出；
 4. `dpkg-deb -I` 摘要（Package / Version / Architecture / Installed-Size）；
