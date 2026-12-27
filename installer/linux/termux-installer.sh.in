@@ -207,11 +207,32 @@ EOF
     cp -f "$WORKDIR/bin/$f" "$bin/$f"
     printf '%s\n' "$bin/$f" >> "$man"
   done
+  # Termux 的 llvm-mingw-w64 把 opt/.../bin/clang 链接到系统 clang，
+  # wrapper 只传 -target，未带 --sysroot/--config-system-dir，导致找不到 <iostream>。
+  # 附带一个补齐参数的编译器包装器，开箱即用。
+  cfgdir="$(cd "$ROOT/../bin" 2>/dev/null && pwd || true)"
+  cc_path="x86_64-w64-mingw32-clang++"
+  if [ -x "${PREFIX:-}/bin/x86_64-w64-mingw32-clang++" ]; then
+    cc_path="${PREFIX}/bin/x86_64-w64-mingw32-clang++"
+  fi
+  wrapper="$bin/mathanim-clang++"
+  extra_flags="--sysroot=\"$ROOT\""
+  if [ -n "$cfgdir" ] && [ -f "$cfgdir/mingw32-common.cfg" ]; then
+    extra_flags="$extra_flags --config-system-dir=\"$cfgdir\""
+  fi
+  cat > "$wrapper" <<WEOF
+#!/usr/bin/env bash
+# mathanim $VERSION Termux 交叉编译包装器：补齐 llvm-mingw-w64 sysroot 与 cfg
+exec "$cc_path" $extra_flags "\$@"
+WEOF
+  chmod 755 "$wrapper"
+  printf '%s\n' "$wrapper" >> "$man"
   log "安装完成。"
   cat <<EOF
 编译示例（Termux llvm-mingw-w64，clang/libc++ ABI）:
-  x86_64-w64-mingw32-clang++ app.cpp -std=c++17 \\
+  "$wrapper" app.cpp -std=c++17 \\
     -I"$inc" "$lib/libmathanim.a" -static -o app.exe
+  # 或把 "$bin" 加入 PATH 后直接用 mathanim-clang++
   # 动态链接时需把 "$bin" 下的 *.dll 放到 app.exe 同目录，或把该目录加入 PATH
 EOF
 }

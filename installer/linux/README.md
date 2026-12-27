@@ -41,10 +41,13 @@ Termux（llvm-mingw clang++ / libc++ ABI，直接产出 Windows `.exe`）：
 
 ```bash
 ROOT="$PREFIX/opt/llvm-mingw-w64/x86_64-w64-mingw32"
-x86_64-w64-mingw32-clang++ app.cpp -std=c++17 \
+"$ROOT/bin/mathanim-clang++" app.cpp -std=c++17 \
   -I"$ROOT/include" "$ROOT/lib/libmathanim.a" -static -o app.exe
+# 或把 "$ROOT/bin" 加入 PATH 后直接用 mathanim-clang++
 # 动态链接时把 "$ROOT/bin" 下的 *.dll 放到 app.exe 同目录或加入 PATH
 ```
+
+> **为什么需要 `mathanim-clang++`**：Termux 的 `llvm-mingw-w64` 包把 `opt/llvm-mingw-w64/bin/clang` 链接到系统 `$PREFIX/bin/clang`，其 `x86_64-w64-mingw32-clang++` wrapper 只传了 `-target`，没有传 `--sysroot` 与 `--config-system-dir`，直接调用会报 `'iostream' file not found`。安装器附带的 `mathanim-clang++` 自动补齐这两个参数（等价于手动加 `--sysroot="$ROOT" --config-system-dir="$PREFIX/opt/llvm-mingw-w64/bin"`）。
 
 > **ABI 注意**：Termux 安装器的 `.a` / `.dll` 由 llvm-mingw 20251216 `clang++`（libc++，`std::__1`）交叉编译，与 Termux `llvm-mingw-w64` 工具链匹配；不要与 GCC/libstdc++ 版 MinGW 库混用。Linux 安装器的静态/共享库由 GCC 13（libstdc++ ABI）构建，系统 `clang++` 与 `g++` 均可直接链接。
 
