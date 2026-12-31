@@ -251,13 +251,14 @@
 
 **未完成 / 残留**
 
-* **P3-2 OpenGL / Skia 后端**：仍只有软件光栅化 `Canvas`；未抽 `ICanvas` 接口，也未加 `MATHANIM_RENDER_BACKEND` 选项（避免在收尾阶段做高风险大改）。
+* **P3-2 OpenGL / Skia 后端**：已抽 `ICanvas` 接口（`include/mathanim/icanvas.hpp`，2026-12-27）；仍缺 `MATHANIM_RENDER_BACKEND=software|skia|gl` 选项与真实 GL/Skia 后端实现（独立 TU 编译 + 三后端视觉一致性对比）。
 * **P2-2 的 GSUB / GPOS / OpenType MATH 表**：自带 KaTeX 字体子集不含这些表，解析器也未实现；当前 shaping 由内置规则 + Unicode 呈现形完成。
 * **P0-1 / P3-1 的实机验证**：SDL2 窗口与 macOS 构建需要在有对应环境的机器或 GitHub Actions 上跑一遍。
 
 ## 建议执行顺序
 
 1. ~~**P0-1 / P1-2 / P1-3 / P1-4 / P1-5 / P2-1 / P2-3 / P3-1 / P3-3 / P3-4**~~ ✅ 已完成（2026-12-26 第二轮）。
-2. **剩余**：P3-2（OpenGL/Skia 后端，改动面大，建议单开分支先抽 `ICanvas` 接口，保留现有测试作为安全网）；P2-2 的 GSUB/GPOS/MATH 表解析；在有 SDL2 / macOS 的环境实机验证 P0-1 / P3-1。
+2. **剩余**：P3-2 剩余部分（`MATHANIM_RENDER_BACKEND` 选项 + OpenGL/Skia 后端实现，`ICanvas` 接口已抽好）；P2-2 的 GSUB/GPOS/MATH 表解析；在有 SDL2 / macOS 的环境实机验证 P0-1 / P3-1。
+3. **发布状态（2026-12-31）**：Release `v0.1.0` 已换上含本轮新增能力的新 MSI 与 Linux TGZ/DEB（另附 `SHA256SUMS.linux`）；本地 `dist/` 已同步；清理后重建 `ctest` 6/6 通过。
 
 每完成一项，请勾选对应 `- [ ]` 并在 `tests/` 补上验收断言；`ctest --test-dir build --output-on-failure` 全绿后再进入下一项。

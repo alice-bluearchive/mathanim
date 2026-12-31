@@ -125,7 +125,7 @@ GIF: ffmpeg 解码无 LZW 错误，画面正常
 | `examples/new_features.cpp` | 新增能力综合示例（Bézier、流线、分屏、音频、APNG/GIF） |
 | `README.md` / `TODO.md` | 完整功能说明、API 示例、状态与残留清单 |
 
-> 注意：`dist/` 中的 TGZ / DEB 仍是 **12-25 的旧包**，不含本轮新增内容，需云端重新构建发布。
+> 更新（2026-12-31）：GitHub Release `v0.1.0` 已更新为新包（MSI 1,572,864 B / Linux TGZ 1,450,416 B / DEB 1,452,144 B，含 `SHA256SUMS.linux`）；本地 `dist/` 已同步为与 Release 一致的新包，`dist/SHA256SUMS` 已更新；清理后重新构建并通过 `ctest` 6/6。
 
 ---
 
@@ -141,8 +141,9 @@ GIF: ffmpeg 解码无 LZW 错误，画面正常
 
 ### 高优先级（发布相关）
 
-- [ ] **上传新 MSI 到 GitHub Release `v0.1.0`**：代码已推送，但新 MSI 尚未作为 Release 资产上传（此前有 403 权限问题，可用 `gh release upload v0.1.0 dist/mathanim-0.1.0-win64.msi dist/SHA256SUMS --clobber`，或由有权限的云端代传）。
-- [ ] **云端 Linux 构建 + 打包 + 发布**：把 `docs/linux_cloud_prompt.md` 交给云端 Linux 代理，执行 `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release`、`cmake --build build -j`、`ctest --test-dir build --output-on-failure`（应 6/6）、`cpack -G "TGZ;DEB" --config build/CPackConfig.cmake -B dist`，上传新 TGZ/DEB 到 Release `v0.1.0`。
+- [x] **上传新 MSI 到 GitHub Release `v0.1.0`**：已完成（Release 资产 `mathanim-0.1.0-win64.msi` = 1,572,864 B，SHA256 `fc65bf84…`，与本地新包一致）。
+- [x] **云端 Linux 构建 + 打包 + 发布**：已完成（Release 上 `mathanim-0.1.0-linux-x86_64.tar.gz` 1,450,416 B、`mathanim_0.1.0_amd64.deb` 1,452,144 B、`SHA256SUMS.linux`，本地 `dist/` 已按校验和同步替换旧包）。
+- [x] **本地清理后重建回归**：`build/` 删除后重新 `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release` + `cmake --build build -j 4`（96/96 目标）+ `ctest` **6/6 通过**（2026-12-31）。
 - [ ] **实机验证 SDL2 与 macOS**：装 SDL2 后跑 `-DMATHANIM_ENABLE_SDL2=ON` 验证窗口/按键；在 macOS runner 上验证构建、字体查找、dmg 与 Homebrew formula。
 
 ### 中低优先级（功能增强）
