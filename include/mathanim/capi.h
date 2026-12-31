@@ -63,6 +63,33 @@ MATHANIM_API int ma_scene_play_rotate(MaScene* scene, int id, float degrees, dou
 /// 缩放到 factor 倍（相对当前大小）
 MATHANIM_API int ma_scene_play_scale(MaScene* scene, int id, float factor, double duration);
 
+// ---- 图像 / SVG / 流线 / 分屏视口 ----
+/// 添加 PNG/JPG 等位图（自研 PNG 解码；width <= 0 用图片原生尺寸）
+MATHANIM_API int ma_scene_add_image(MaScene* scene, const char* path, float x, float y,
+                                    float width);
+/// 添加 SVG 矢量图（height <= 0 按 2.0 世界单位）
+MATHANIM_API int ma_scene_add_svg(MaScene* scene, const char* path, float x, float y,
+                                  float height);
+/// 添加流线：线性向量场 F(x,y) = (a*x + b*y, c*x + d*y)，在 [x_min,x_max]×[y_min,y_max] 上积分
+/// （旋转场 = (0,-1,1,0)，径向场 = (1,0,0,1)）。返回 id。
+MATHANIM_API int ma_scene_add_stream_lines(MaScene* scene, float x_min, float x_max, float y_min,
+                                           float y_max, float axes_width, float axes_height,
+                                           double a, double b, double c, double d, int x_seeds,
+                                           int y_seeds, double max_steps, double step_size,
+                                           float r, float g, float bl, float al, float width,
+                                           int color_by_magnitude, float hr, float hg, float hb,
+                                           float ha);
+/// 添加分屏视口：像素矩形 (x,y,width,height) + 独立相机 (cam_x, cam_y, cam_world_width) +
+/// 对象 id 列表（可为 NULL）；成功返回 1
+MATHANIM_API int ma_scene_add_viewport(MaScene* scene, int x, int y, int width, int height,
+                                       float cam_x, float cam_y, float cam_world_width,
+                                       const int* object_ids, int object_count, float bg_r,
+                                       float bg_g, float bg_b, float bg_a, float border_r,
+                                       float border_g, float border_b, float border_a,
+                                       float border_width);
+/// 清空全部分屏视口
+MATHANIM_API int ma_scene_clear_viewports(MaScene* scene);
+
 // ---- 音频 ----
 MATHANIM_API int ma_scene_add_sine_wave(MaScene* scene, double freq, double start_time,
                                         double duration, double volume);

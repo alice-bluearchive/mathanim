@@ -42,6 +42,23 @@ s.close()
   `Shift(obj, dx, dy, duration)` / `Rotate(obj, degrees, duration)` / `Scale(obj, factor, duration)`
 - 音频：`s.add_sine_wave(freq, start_time, duration, volume)`，`s.render_audio("out/a.wav")`
 - 颜色：命名颜色（`red`/`blue`/`yellow`…）、`#RRGGBB`、`#RRGGBBAA`、`(r,g,b)` 或 `(r,g,b,a)`（0–1）
+- 图像 / SVG：`s.image("photo.png", x, y, width=2.0)`、`s.svg("logo.svg", x, y, height=1.2)`
+- 流线：`s.stream_lines(a=0, b=-1, c=1, d=0, x_range=(-2,2), y_range=(-2,2), color="cyan", color_by_magnitude=True)`
+  表示线性向量场 `F(x,y) = (a*x + b*y, c*x + d*y)`（旋转场默认 `(0,-1,1,0)`）
+- 分屏视口：`s.add_viewport(x, y, w, h, camera=(cx, cy, world_width), objects=[obj, ...], background="black", border="white", border_width=1.5)`，
+  `s.clear_viewports()`
+
+```python
+# 示例：位图 + SVG + 流线 + 分屏
+with Scene(640, 360, 30) as s:
+    dot = s.circle(-3, 0.5, 0.6, color="blue")
+    img = s.image("out/dot.png", -1.0, -0.8, width=0.8)
+    logo = s.svg("logo.svg", 0.0, 0.0, height=1.0)
+    flow = s.stream_lines(0, -1, 1, 0, color_by_magnitude=True)
+    s.add_viewport(0, 0, 180, 140, camera=(0, 0, 5.0), objects=[dot, logo],
+                   background=(0, 0, 0.1, 1), border="white", border_width=1.5)
+    s.render_frame("out/split.png", 0.0)
+```
 
 ## Jupyter `%%manim` magic
 

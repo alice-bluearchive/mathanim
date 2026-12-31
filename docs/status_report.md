@@ -8,7 +8,7 @@
 
 ## 一、总体结论
 
-**代码与测试已就绪**：12 项待办中 10 项完成、2 项部分完成（P3-2 已抽 `ICanvas` 抽象接口、`Canvas` 为默认软件实现，但 `MATHANIM_RENDER_BACKEND` 与 GL/Skia 后端未做；P2-2 的 OpenType GSUB/GPOS/MATH 表未做）。`ctest` 6/6 全过，`test_new_features` 391 条断言 0 失败，Windows MSI 已重新打包，代码已推送 GitHub。
+**代码与测试已就绪**：12 项待办中 10 项完成、2 项部分完成（P3-2 已抽 `ICanvas` 抽象接口、`Canvas` 为默认软件实现，但 `MATHANIM_RENDER_BACKEND` 与 GL/Skia 后端未做；P2-2 的 OpenType GSUB/GPOS/MATH 表未做）。`ctest` 6/6 全过，`test_new_features` 404 条断言 0 失败，Windows MSI 已重新打包，代码已推送 GitHub。
 
 **剩余关键工作不在代码，而在发布与实机验证**：把新 MSI 上传到 GitHub Release `v0.1.0`；由云端 Linux 重新构建并发布含本轮新增内容的 TGZ / DEB；在有 SDL2 / macOS 的环境验证两个可选分支。
 
@@ -25,7 +25,7 @@
 | 字体资源 | 自带 KaTeX 字体（MIT），运行时按 `MATHANIM_FONT_DIR` → exe 旁 `fonts/` → 安装前缀顺序查找 |
 | 跨平台 | Windows（MinGW/WiX）、Linux（TGZ/DEB）、macOS 路径/字体/CI/Homebrew 配置 |
 | 打包 | CPack WIX MSI / TGZ / DEB；`dist/SHA256SUMS` |
-| 测试 | 6 套 ctest + `ttf_crosscheck`（fontTools 交叉校验）+ 新功能 391 条断言 |
+| 测试 | 6 套 ctest + `ttf_crosscheck`（fontTools 交叉校验）+ 新功能 404 条断言 |
 
 ### 2.2 对象模型与几何
 
@@ -109,7 +109,7 @@ ctest --test-dir build --output-on-failure
   mathanim_math / mathanim_animation / mathanim_text /
   mathanim_objects / mathanim_extensions / mathanim_new_features
 
-test_new_features : 391 checks, 0 failure(s)
+test_new_features : 404 checks, 0 failure(s)
 Python 3.13: import mathanim 成功，渲染 APNG / GIF / PNG / magic 流程通过
 ffmpeg 检查: MP4 = h264 + aac, WebM = vp9 + opus
 GIF: ffmpeg 解码无 LZW 错误，画面正常
@@ -144,13 +144,13 @@ GIF: ffmpeg 解码无 LZW 错误，画面正常
 - [x] **上传新 MSI 到 GitHub Release `v0.1.0`**：已完成（Release 资产 `mathanim-0.1.0-win64.msi` = 1,572,864 B，SHA256 `fc65bf84…`，与本地新包一致）。
 - [x] **云端 Linux 构建 + 打包 + 发布**：已完成（Release 上 `mathanim-0.1.0-linux-x86_64.tar.gz` 1,450,416 B、`mathanim_0.1.0_amd64.deb` 1,452,144 B、`SHA256SUMS.linux`，本地 `dist/` 已按校验和同步替换旧包）。
 - [x] **本地清理后重建回归**：`build/` 删除后重新 `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release` + `cmake --build build -j 4`（96/96 目标）+ `ctest` **6/6 通过**（2026-12-31）。
-- [ ] **实机验证 SDL2 与 macOS**：装 SDL2 后跑 `-DMATHANIM_ENABLE_SDL2=ON` 验证窗口/按键；在 macOS runner 上验证构建、字体查找、dmg 与 Homebrew formula。
+- [ ] **实机验证 SDL2 与 macOS**（按用户要求暂缓）：装 SDL2 后跑 `-DMATHANIM_ENABLE_SDL2=ON` 验证窗口/按键；在 macOS runner 上验证构建、字体查找、dmg 与 Homebrew formula。
 
 ### 中低优先级（功能增强）
 
 - [ ] P3-2：~~抽 `ICanvas` 接口~~ ✅；剩余实现 `MATHANIM_RENDER_BACKEND` 选项与 OpenGL / Skia 后端。
 - [ ] P2-2 剩余：TrueType `GSUB`/`GPOS`/`MATH` 表解析与完整数学字体验证。
-- [ ] Python 绑定补齐本轮新增 API：3D、视口、音频、SVG/PNG 导入、流线。
+- [x] Python 绑定补齐本轮新增 API：视口、音频、SVG/PNG 导入、流线（2026-12-31：新增 `image/svg/stream_lines/add_viewport/clear_viewports`，C ABI 同步扩展，`test_new_features` 增至 404 checks，ctest 6/6）。3D 相关接口仍待后续。
 - [ ] 3D 进阶：任意三角网格、精确深度缓冲（透明面/复杂相交）、锁定 3D 轴组合镜头。
 - [ ] Web 播放器导出、MSI 代码签名。
 

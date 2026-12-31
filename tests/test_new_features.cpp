@@ -742,6 +742,46 @@ void test_text_shaping() {
     CHECK(scene.render_frame(kTmp + "/shaping.png", 0.0));
 }
 
+// ---------------------------------------------------------------------------
+// C ABI 扩展（图像 / SVG / 流线 / 视口；Python 绑定依赖）
+// ---------------------------------------------------------------------------
+void test_capi_ext() {
+    std::printf("[capi ext]\n");
+    ensure_tmp();
+    const std::vector<std::uint8_t> rgba = {255, 0,   0,   255, 0,   255, 0,   255,
+                                            0,   0,   255, 255, 255, 255, 255, 255};
+    CHECK(png::write_file(kTmp + "/capi.png", png::encode_png_rgba(rgba, 2, 2)));
+    {
+        std::ofstream f(kTmp + "/capi.svg");
+        f << "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'>"
+             "<circle cx='5' cy='5' r='4' fill='red'/></svg>";
+    }
+
+    MaScene* sc = ma_scene_create(240, 135, 30);
+    CHECK(sc != nullptr);
+    if (!sc) return;
+    int cid = ma_scene_add_circle(sc, -2.0f, 0.5f, 0.5f, 0.2f, 0.45f, 0.85f, 1.0f);
+    CHECK(cid >= 0);
+    int iid = ma_scene_add_image(sc, (kTmp + "/capi.png").c_str(), -1.0f, -1.0f, 0.8f);
+    CHECK(iid >= 0);
+    int sid = ma_scene_add_svg(sc, (kTmp + "/capi.svg").c_str(), 0.0f, 0.0f, 0.9f);
+    CHECK(sid >= 0);
+    int lid = ma_scene_add_stream_lines(sc, -2, 2, -2, 2, 4, 4, 0, -1, 1, 0, 5, 5, 60, 0.05, 0.1f,
+                                        0.8f, 0.85f, 1.0f, 0.03f, 1, 1.0f, 0.85f, 0.15f, 1.0f);
+    CHECK(lid >= 0);
+    int ids[2] = {cid, sid};
+    CHECK(ma_scene_add_viewport(sc, 0, 0, 80, 60, 0, 0, 6, ids, 2, 0, 0, 0.1f, 1, 1, 1, 1, 1,
+                                1.5f) == 1);
+    CHECK(ma_scene_add_viewport(sc, 0, 0, 0, 60, 0, 0, 6, ids, 2, 0, 0, 0, 1, 1, 1, 1, 1, 1) == 0);
+    CHECK(ma_scene_add_stream_lines(sc, 0, 0, 0, 0, 4, 4, 0, -1, 1, 0, 5, 5, 60, 0.05, 0, 0, 0, 1,
+                                    0.03f, 0, 0, 0, 0, 1) < 0);
+    CHECK(ma_scene_render_frame(sc, (kTmp + "/capi_ext.png").c_str(), 0.0) == 1);
+    CHECK(ma_scene_clear_viewports(sc) == 1);
+    CHECK(ma_scene_add_image(sc, (kTmp + "/no_such.png").c_str(), 0, 0, 1.0f) < 0);
+    CHECK(std::string(ma_last_error()).find("image") != std::string::npos);
+    ma_scene_destroy(sc);
+}
+
 }  // namespace
 
 int main() {
@@ -754,5 +794,6 @@ int main() {
     test_export_extras();
     test_latex_extensions();
     test_text_shaping();
+    test_capi_ext();
     return mathanim_test::summary("test_new_features");
 }

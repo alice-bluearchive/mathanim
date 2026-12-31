@@ -224,6 +224,36 @@ _ma_scene_add_math = _sig(
     _c_int,
     [_c_void_p, _c_char_p, _c_float, _c_float, _c_float] + [_c_float] * 4,
 )
+_int_p = ctypes.POINTER(ctypes.c_int)
+_ma_scene_add_image = _sig(
+    "ma_scene_add_image",
+    _c_int,
+    [_c_void_p, _c_char_p, _c_float, _c_float, _c_float],
+)
+_ma_scene_add_svg = _sig(
+    "ma_scene_add_svg",
+    _c_int,
+    [_c_void_p, _c_char_p, _c_float, _c_float, _c_float],
+)
+_ma_scene_add_stream_lines = _sig(
+    "ma_scene_add_stream_lines",
+    _c_int,
+    [_c_void_p]
+    + [_c_float] * 6
+    + [_c_double] * 4
+    + [_c_int] * 2
+    + [_c_double] * 2
+    + [_c_float] * 5
+    + [_c_int]
+    + [_c_float] * 4,
+)
+_ma_scene_add_viewport = _sig(
+    "ma_scene_add_viewport",
+    _c_int,
+    [_c_void_p, _c_int, _c_int, _c_int, _c_int, _c_float, _c_float, _c_float, _int_p, _c_int]
+    + [_c_float] * 9,
+)
+_ma_scene_clear_viewports = _sig("ma_scene_clear_viewports", _c_int, [_c_void_p])
 
 _ma_scene_wait = _sig("ma_scene_wait", None, [_c_void_p, _c_double])
 _ma_scene_duration = _sig("ma_scene_duration", _c_double, [_c_void_p])
@@ -523,6 +553,84 @@ class Scene:
         r, g, b, a = _parse_color(color)
         oid = _ma_scene_add_math(self._ptr, _encode(latex), x, y, font_size, r, g, b, a)
         return Mobject(self, self._check_id(oid, "math"))
+
+    # ---- image / svg / stream lines / viewports ----
+    def image(self, path: str, x: float = 0.0, y: float = 0.0,
+              width: float | None = None) -> Mobject:
+        """Add a PNG image (decoded by the bundled PNG decoder)."""
+        w = -1.0 if width is None else float(width)
+        oid = _ma_scene_add_image(self._ptr, _encode(path), x, y, w)
+        return Mobject(self, self._check_id(oid, "image"))
+
+    def svg(self, path: str, x: float = 0.0, y: float = 0.0,
+            height: float | None = None) -> Mobject:
+        """Add an SVG vector graphic (scaled to ``height`` world units)."""
+        h = -1.0 if height is None else float(height)
+        oid = _ma_scene_add_svg(self._ptr, _encode(path), x, y, h)
+        return Mobject(self, self._check_id(oid, "svg"))
+
+    def stream_lines(
+        self,
+        a: float = 0.0, b: float = -1.0, c: float = 1.0, d: float = 0.0,
+        x_range: tuple[float, float] = (-2.0, 2.0),
+        y_range: tuple[float, float] = (-2.0, 2.0),
+        axes_width: float = 6.0, axes_height: float = 6.0,
+        x_seeds: int = 10, y_seeds: int = 7,
+        max_steps: float = 120, step_size: float = 0.045,
+        color="cyan", width: float = 0.025,
+        color_by_magnitude: bool = False, color_high="yellow",
+    ) -> Mobject:
+        """Add RK4 stream lines of the linear field F(x,y) = (a*x+b*y, c*x+d*y)."""
+        r, g, bl, al = _parse_color(color)
+        hr, hg, hb, ha = _parse_color(color_high)
+        oid = _ma_scene_add_stream_lines(
+            self._ptr,
+            float(x_range[0]), float(x_range[1]), float(y_range[0]), float(y_range[1]),
+            float(axes_width), float(axes_height),
+            float(a), float(b), float(c), float(d),
+            int(x_seeds), int(y_seeds), float(max_steps), float(step_size),
+            r, g, bl, al, float(width),
+            1 if color_by_magnitude else 0, hr, hg, hb, ha,
+        )
+        return Mobject(self, self._check_id(oid, "stream_lines"))
+
+    def add_viewport(
+        self, x: int, y: int, width: int, height: int,
+        camera: Sequence[float] | None = None,
+        objects: Iterable[Mobject] = (),
+        background="black", border="white", border_width: float = 0.0,
+    ) -> "Scene":
+        """Add a split-screen viewport (pixel rect + independent camera + objects)."""
+        if camera is None:
+            cx, cy, cw = 0.0, 0.0, 14.0
+        else:
+            vals = tuple(float(v) for v in camera)
+            if len(vals) == 2:
+                cx, cy, cw = vals[0], vals[1], 14.0
+            elif len(vals) == 3:
+                cx, cy, cw = vals
+            else:
+                raise ValueError("camera must be (cx, cy) or (cx, cy, world_width)")
+        ids: list[int] = []
+        for obj in objects:
+            if not isinstance(obj, Mobject) or obj.scene is not self:
+                raise ValueError("viewport objects must belong to this Scene")
+            ids.append(obj.id)
+        arr = (ctypes.c_int * len(ids))(*ids) if ids else None
+        bg = _parse_color(background)
+        bd = _parse_color(border)
+        ok = _ma_scene_add_viewport(
+            self._ptr, int(x), int(y), int(width), int(height),
+            cx, cy, cw, arr, len(ids), *bg, *bd, float(border_width),
+        )
+        if not ok:
+            raise RuntimeError(_error_message())
+        return self
+
+    def clear_viewports(self) -> "Scene":
+        if not _ma_scene_clear_viewports(self._ptr):
+            raise RuntimeError(_error_message())
+        return self
 
     # ---- timeline ----
     def wait(self, seconds: float) -> "Scene":
