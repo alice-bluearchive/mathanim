@@ -36,6 +36,10 @@ DEFLATE inflate/deflate、GIF LZW、WAV 合成、软件光栅化、TrueType 解�
 
 ---
 
+> 完整功能对照与优化点：见 [`docs/manim_comparison.md`](docs/manim_comparison.md)（对照 Python Manim 的实现清单 + 本库优化/差异/待办）。
+
+---
+
 ## 效果预览
 
 两张渲染产物（PNG 截图 + MP4 演示，存于 `docs/`，点击图片可看视频）：
@@ -120,6 +124,26 @@ mathanim/
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+```
+
+配置结束会打印构建摘要（一眼确认编译选项、SDL2 状态与后续命令）：
+
+```
+-- ================ mathanim 0.1.0 build summary ================
+--   Build type    : Release
+--   Compiler      : GNU 16.2.0
+--   Generator     : Ninja
+--   Install prefix: C:/Program Files (x86)/mathanim
+--   Library       : static + shared (23 sources, 28 public headers)
+--   Fonts         : 9 bundled KaTeX fonts -> share/mathanim/fonts
+--   Examples      : ON    Tests: ON
+--   SDL2 preview  : OFF (optional: -DMATHANIM_ENABLE_SDL2=ON)
+--   Render backend: software (zero-dependency; pluggable via ICanvas)
+--   Next steps:
+--     cmake --build build -j
+--     ctest --test-dir build --output-on-failure
+--     cmake --install build --prefix <prefix>
+-- ============================================================================
 ```
 
 产物：
@@ -301,10 +325,12 @@ MATHANIM_FFMPEG=/path/to/ffmpeg ./myapp
 
 ```
 Rendering 1280x720 @ 60 fps  ·  429 frames  ·  7.15 s  →  output/demo.mp4
-  Rendering [####################........]  72%  309/429   21.40s
+  Rendering [####################........]  72%  309/429   21.40s  eta   8.30s  14.4 fps
+  Encoding  output/demo.mp4 (libx264 + audio mix)
 File ready at 'output/demo.mp4'  (1280x720, 429 frames, 29.83 s)
 ```
 
+进度条带百分比、帧计数、已用时间、**ETA** 与 **fps**；`render_frames` / APNG / GIF / ffmpeg 编码阶段同样有进度输出。
 环境变量 `MATHANIM_QUIET=1` 可关闭；`render("x.png")` 打印 `File ready at '...'`。
 
 ### Manim 语法对照

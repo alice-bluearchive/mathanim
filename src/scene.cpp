@@ -98,7 +98,8 @@ bool same_view(const View3D& a, const View3D& b) {
            a.fov_deg == b.fov_deg && a.viewport.x == b.viewport.x && a.viewport.y == b.viewport.y;
 }
 
-/// 进度条（一行覆盖刷新，\r 回行首）：`  Rendering [####....]  40%  172/429   2.31s`
+/// 进度条（一行覆盖刷新，\r 回行首）：
+///   `  Rendering [####........]  42%  180/429   2.31s  eta  3.15s  78.0 fps`
 void print_progress(const char* label, int done, int total, double elapsed_s) {
     if (quiet_output()) return;
     const int width = 28;
@@ -108,8 +109,16 @@ void print_progress(const char* label, int done, int total, double elapsed_s) {
     bar.append(static_cast<std::size_t>(std::max(0, width - filled)), '.');
     const int pct =
         total > 0 ? static_cast<int>(static_cast<long long>(done) * 100 / total) : 100;
+    const double fps = elapsed_s > 1e-6 ? static_cast<double>(done) / elapsed_s : 0.0;
     std::printf("\r  %-9s [%s] %3d%%  %d/%d  %6.2fs", label, bar.c_str(), pct, done, total,
                 elapsed_s);
+    if (total > 0 && done < total && done > 0 && elapsed_s > 1e-6) {
+        const double eta = elapsed_s / static_cast<double>(done) *
+                           static_cast<double>(total - done);
+        std::printf("  eta %6.2fs  %.1f fps", eta, fps);
+    } else if (done >= total && elapsed_s > 1e-6) {
+        std::printf("  (%.1f fps)", fps);
+    }
     std::fflush(stdout);
 }
 
@@ -608,6 +617,11 @@ bool Scene::render(const std::string& path) {
         const std::string pattern = frames_dir.string() + "/frame_%05d.png";
 #endif
         const bool with_audio = !audio_.empty();
+        if (!quiet_output()) {
+            std::printf("  Encoding  %s (%s%s)\n", path.c_str(), codec,
+                        with_audio ? " + audio mix" : "");
+            std::fflush(stdout);
+        }
         const std::filesystem::path video_path =
             with_audio ? frames_dir / (std::string("video_noaudio") + ext)
                        : std::filesystem::u8path(path);
