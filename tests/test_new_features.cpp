@@ -909,6 +909,53 @@ void test_gsub_gpos() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Angle / RightAngle / BraceText（对照 Manim 常用标注对象）
+// ---------------------------------------------------------------------------
+void test_angle_objects() {
+    std::printf("[angle objects]\n");
+    // 60° 角：顶点在原点，p1 沿 x 轴、p2 在 60° 方向
+    const Angle ang(Vec2{0, 0}, Vec2{1, 0}, Vec2{0.5f, 0.8660254f}, 0.45f);
+    // 角平分线在 30° 方向：label_point(0.6) = 0.27 × (cos30°, sin30°)
+    const Vec2 lp = ang.label_point(0.6f);
+    CHECK_NEAR(lp.x, 0.27f * 0.8660254f, 1e-3);
+    CHECK_NEAR(lp.y, 0.27f * 0.5f, 1e-3);
+    // 弧端点在顶点 + 0.45 × (cos a1, sin a1) = (0.45, 0)
+    CHECK_NEAR(ang.points().front().x + 0.0f, 0.45f, 1e-3);  // 本地坐标（position_ 在变换里）
+    // other_angle：优弧的平分线在 30° + 180° = 210° 方向
+    const Angle big(Vec2{0, 0}, Vec2{1, 0}, Vec2{0.5f, 0.8660254f}, 0.4f, true);
+    const Vec2 bp = big.label_point(0.5f);
+    CHECK_NEAR(bp.x, 0.2f * (-0.8660254f), 1e-3);
+    CHECK_NEAR(bp.y, 0.2f * (-0.5f), 1e-3);
+
+    // 直角方框：三条折线点
+    const RightAngle ra(Vec2{0, 0}, Vec2{2, 0}, Vec2{0, 2}, 0.3f);
+    CHECK(ra.points().size() == 3);
+    CHECK_NEAR(ra.points()[0].x, 0.3f, 1e-5);
+    CHECK_NEAR(ra.points()[1].x, 0.3f, 1e-5);
+    CHECK_NEAR(ra.points()[1].y, 0.3f, 1e-5);
+    CHECK_NEAR(ra.points()[2].y, 0.3f, 1e-5);
+
+    // 克隆保留视觉状态与几何
+    auto ang2 = std::unique_ptr<Angle>(static_cast<Angle*>(ang.clone().release()));
+    ang2->move_to(Vec2{1.0f, 0.0f});
+    CHECK_NEAR(ang2->label_point(0.6f).x, 1.0f + 0.27f * 0.8660254f, 1e-3);
+
+    // BraceText：花括号 + 标签组合，能渲染出帧
+    ensure_tmp();
+    Scene scene(320, 180, 30);
+    scene.set_background(Color{0.05f, 0.05f, 0.08f, 1.0f});
+    auto seg = make_line(Vec2{-1.0f, -0.9f}, Vec2{1.0f, -0.9f});
+    auto bt = std::make_shared<BraceText>(Vec2{-1.0f, -0.9f}, Vec2{1.0f, -0.9f}, "width", 0.3f,
+                                          true, WHITE, 0.4f);
+    auto arc = std::make_shared<Angle>(Vec2{0.0f, 0.0f}, Vec2{1.4f, 0.0f},
+                                       Vec2{0.7f, 1.2124f}, 0.5f);
+    auto right = std::make_shared<RightAngle>(Vec2{-1.2f, 0.0f}, Vec2{0.0f, 0.0f},
+                                              Vec2{-1.2f, 1.0f}, 0.25f);
+    scene.add(seg, bt, arc, right);
+    CHECK(scene.render_frame(kTmp + "/angle_objects.png", 0.0));
+}
+
 }  // namespace
 
 int main() {
@@ -924,5 +971,6 @@ int main() {
     test_capi_ext();
     test_capi_3d();
     test_gsub_gpos();
+    test_angle_objects();
     return mathanim_test::summary("test_new_features");
 }

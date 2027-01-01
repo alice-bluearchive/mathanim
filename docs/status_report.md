@@ -109,7 +109,7 @@ ctest --test-dir build --output-on-failure
   mathanim_math / mathanim_animation / mathanim_text /
   mathanim_objects / mathanim_extensions / mathanim_new_features
 
-test_new_features : 431 checks, 0 failure(s)
+test_new_features : 443 checks, 0 failure(s)
 Python 3.13: import mathanim 成功，渲染 APNG / GIF / PNG / magic 流程通过
 ffmpeg 检查: MP4 = h264 + aac, WebM = vp9 + opus
 GIF: ffmpeg 解码无 LZW 错误，画面正常
@@ -150,7 +150,7 @@ GIF: ffmpeg 解码无 LZW 错误，画面正常
 
 - [ ] P3-2：~~抽 `ICanvas` 接口~~ ✅；剩余实现 `MATHANIM_RENDER_BACKEND` 选项与 OpenGL / Skia 后端。
 - [ ] P2-2 剩余：TrueType `GSUB`/`GPOS`/`MATH` 表解析与完整数学字体验证。
-- [x] Python 绑定补齐本轮新增 API：视口、音频、SVG/PNG 导入、流线（2026-12-31：新增 `image/svg/stream_lines/add_viewport/clear_viewports`，C ABI 同步扩展；同日补齐 **3D 接口**：`set_view3d/axes3d/space_curve/surface3d/polyhedron3d/sphere/arrow3d/label3d/orbit`，C 回调 `curve3d_fn/surface3d_fn` 带 keepalive 防 GC，`test_new_features` 增至 431 checks，ctest 6/6）。
+- [x] Python 绑定补齐本轮新增 API：视口、音频、SVG/PNG 导入、流线（2026-12-31：新增 `image/svg/stream_lines/add_viewport/clear_viewports`，C ABI 同步扩展；同日补齐 **3D 接口**：`set_view3d/axes3d/space_curve/surface3d/polyhedron3d/sphere/arrow3d/label3d/orbit`，C 回调 `curve3d_fn/surface3d_fn` 带 keepalive 防 GC，`test_new_features` 增至 443 checks，ctest 6/6）。
 - [ ] 3D 进阶：任意三角网格、精确深度缓冲（透明面/复杂相交）、锁定 3D 轴组合镜头。
 - [ ] Web 播放器导出、MSI 代码签名。
 

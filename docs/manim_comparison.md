@@ -48,7 +48,7 @@
 | --- | --- | --- |
 | Create / Write / Uncreate / FadeIn / FadeOut / GrowFromCenter / Indicate / Wiggle / MoveAlongPath / Transform / ReplacementTransform / TransformMatchingTex / Shift / Rotate / ScaleTo / Flash / CircleIndicate / ShowIncreasingSubsets | 同名动画齐全；另有 `ShowPartial` / `ShowPassingFlash`（弧长区间裁剪 + 滑动淡出） | ✅ |
 | `CountInFrom` / `UpdateFromAlphaFunc` / `Restore` / `FocusOn` / `AlwaysRedraw` | 同名类（`CountInFrom` 支持 NumericTracker/DecimalNumber） | ✅ |
-| `Succession` / `AnimationGroup` / `LaggedStart` / `LaggedStartMap` / `SpeedModifier` / `ThereAndBack` | `Succession` / `AnimationGroup` / `LaggedStart` / `SpeedModifier` / `ThereAndBack`（`play(a, b)` 并行） | ✅ |
+| `Succession` / `AnimationGroup` / `LaggedStart` / `LaggedStartMap` / `SpeedModifier` / `ThereAndBack` | `Succession` / `AnimationGroup` / `LaggedStart` / `SpeedModifier` / `ThereAndBack`（`play(a, b)` 并行）+ `Angle` / `RightAngle` / `BraceText`（2027-01-01 补齐） | ✅ |
 | 缓动 | 9 种（smooth/linear/ease_in/out/in_out、there_and_back 等，`easing.hpp`） | ✅ |
 
 ### 2.4 数学对象与绘图

@@ -1272,7 +1272,7 @@ ctest --test-dir build --output-on-failure
   `CountInFrom`（ValueTracker / DecimalNumber）、`UpdateFromAlphaFunc`、`AlwaysRedraw` 常驻 updater、`Restore`、`FocusOn`；
   **场景子类**：`MovingCameraScene`、`ZoomedScene` 放大框（窗口外像素不变、边框、取景相机动画与乱序确定性、
   窗口越界裁剪）。
-* `tests/test_new_features.cpp`：本轮新增能力 **431 条断言**：三次 Bézier（分割/子段/展平/圆面积/VMobject 形变）、PNG 解码往返与透明通道、`ImageMobject`/`SVGMobject`、`StreamLines`（旋转场同心圆、静态场、零场）、音频波形/混音/WAV、分屏视口（隔离/独立相机/越界）、GIF/APNG/透明 PNG/resume 帧序列、LaTeX 扩展（brace/substack/xarrow/编号/tag/nonumber）、文字 shaping（RTL/阿拉伯连接形/连字）。
+* `tests/test_new_features.cpp`：本轮新增能力 **443 条断言**：三次 Bézier（分割/子段/展平/圆面积/VMobject 形变）、PNG 解码往返与透明通道、`ImageMobject`/`SVGMobject`、`StreamLines`（旋转场同心圆、静态场、零场）、音频波形/混音/WAV、分屏视口（隔离/独立相机/越界）、GIF/APNG/透明 PNG/resume 帧序列、LaTeX 扩展（brace/substack/xarrow/编号/tag/nonumber）、文字 shaping（RTL/阿拉伯连接形/连字）。
 * `tests/ttf_crosscheck.cpp`：本库的 TrueType 解析器与 **fontTools**（业界参考实现）
   逐码位交叉校验 `advance` 与轮廓数——673 个码位 0 不符。
 

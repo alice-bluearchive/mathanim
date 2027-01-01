@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 
 #include "mathanim/mobject.hpp"
 
@@ -122,6 +123,57 @@ private:
     bool up_;
     Vec2 local_tip_{0.0f, 0.0f};     ///< 尖端（对象变换前的局部坐标）
     Vec2 local_normal_{0.0f, 1.0f};  ///< 鼓出方向的单位法向（局部）
+};
+
+/// 角度标记：vertex 为顶点，两条射线分别经过 p1 / p2，画一段圆弧。
+/// sweep 默认取 p1 → p2 的**逆时针**角；other_angle = true 时取另一侧优弧。
+/// `label_point(frac)` 给出角平分线方向、距顶点 radius × frac 的点（放角度标签）。
+class MATHANIM_API Angle : public Arc {
+public:
+    Angle(const Vec2& vertex, const Vec2& p1, const Vec2& p2, float radius = 0.45f,
+          bool other_angle = false, const Color& color = WHITE, float width = 0.03f,
+          int segments = 48);
+
+    /// 角平分线方向上距顶点 radius × frac 的点（已算上对象的位置 / 缩放 / 旋转）
+    Vec2 label_point(float frac = 0.6f) const;
+
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    Vec2 vertex_, p1_, p2_;
+    float radius_{0.45f};
+    bool other_angle_{false};
+    float bisector_angle_{0.0f};
+};
+
+/// 直角标记：vertex 处、两条边分别朝 p1 / p2 的小方框（经典几何记号）
+class MATHANIM_API RightAngle : public PathMobject {
+public:
+    RightAngle(const Vec2& vertex, const Vec2& p1, const Vec2& p2, float size = 0.22f,
+               const Color& color = WHITE, float width = 0.03f);
+
+    std::unique_ptr<Mobject> clone() const override;
+
+private:
+    Vec2 vertex_, p1_, p2_;
+    float size_{0.22f};
+};
+
+/// 花括号 + 文字组合：Brace(start, end) + 居中摆在 brace.label_point() 的文字标签
+class Text;  // 前置声明（实现在 text.hpp / text.cpp）
+
+class MATHANIM_API BraceText : public Group {
+public:
+    BraceText(const Vec2& start, const Vec2& end, const std::string& text,
+              float brace_height = 0.34f, bool up = true, const Color& color = WHITE,
+              float font_size = 0.5f, float pad = 0.2f);
+
+    const Brace* brace() const { return brace_; }
+    const Text* label() const { return label_; }
+
+private:
+    Brace* brace_{nullptr};
+    Text* label_{nullptr};
 };
 
 /// 任意多边形：按给定顶点顺序连成闭合折线（默认填充、无描边，和 Circle 等一致）

@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+
+#include "mathanim/text.hpp"
 
 namespace mathanim {
 
@@ -230,6 +233,100 @@ std::unique_ptr<Mobject> Brace::clone() const {
     b->local_tip_ = local_tip_;
     b->local_normal_ = local_normal_;
     return b;
+}
+
+// ---------------------------------------------------------------------------
+// Angle / RightAngle / BraceText
+// ---------------------------------------------------------------------------
+
+Angle::Angle(const Vec2& vertex, const Vec2& p1, const Vec2& p2, float radius, bool other_angle,
+             const Color& color, float width, int segments)
+    : Arc(radius, 0.0f, 1e-6f, segments),  // 参数随后修正；避免无效 sweep 时的空弧
+      vertex_(vertex),
+      p1_(p1),
+      p2_(p2),
+      radius_(radius),
+      other_angle_(other_angle) {
+    set_fill(false).set_stroke(color, width);
+
+    const float a1 = std::atan2(p1.y - vertex.y, p1.x - vertex.x);
+    const float a2 = std::atan2(p2.y - vertex.y, p2.x - vertex.x);
+    constexpr float kTwoPi = static_cast<float>(PI) * 2.0f;
+    // p1 → p2 的逆时针角，归一到 (0, 2π]
+    float sweep = std::fmod(a2 - a1 + kTwoPi, kTwoPi);
+    if (sweep <= 1e-6f) sweep = kTwoPi;
+    float start = a1;
+    float bisector = a1 + sweep * 0.5f;
+    if (other_angle) {
+        // 另一侧：从 a2 逆时针到 a1
+        sweep = kTwoPi - sweep;
+        start = a2;
+        bisector = a2 + sweep * 0.5f;
+    }
+    bisector_angle_ = bisector;
+
+    // Arc 的弧心在原点：重建弧线后把对象平移到 vertex
+    points_.clear();
+    const int n = std::max(2, segments);
+    for (int i = 0; i <= n; ++i) {
+        const float t = start + sweep * static_cast<float>(i) / static_cast<float>(n);
+        points_.push_back(Vec2{std::cos(t) * radius, std::sin(t) * radius});
+    }
+    move_to(vertex);
+}
+
+Vec2 Angle::label_point(float frac) const {
+    const Vec2 local{std::cos(bisector_angle_) * radius_ * frac,
+                     std::sin(bisector_angle_) * radius_ * frac};
+    const Vec2 scaled{local.x * scale_, local.y * scale_};
+    const float c = std::cos(angle_);
+    const float s = std::sin(angle_);
+    return Vec2{scaled.x * c - scaled.y * s + position_.x,
+                scaled.x * s + scaled.y * c + position_.y};
+}
+
+std::unique_ptr<Mobject> Angle::clone() const {
+    auto a = std::make_unique<Angle>(vertex_, p1_, p2_, radius_, other_angle_);
+    a->copy_state_from(*this);
+    a->points_ = points_;
+    a->bisector_angle_ = bisector_angle_;
+    return a;
+}
+
+RightAngle::RightAngle(const Vec2& vertex, const Vec2& p1, const Vec2& p2, float size,
+                       const Color& color, float width)
+    : vertex_(vertex), p1_(p1), p2_(p2), size_(size) {
+    set_fill(false).set_stroke(color, width);
+    Vec2 u = p1 - vertex;
+    Vec2 v = p2 - vertex;
+    const float lu = u.length();
+    const float lv = v.length();
+    if (lu > 1e-6f) u = u * (size / lu);
+    if (lv > 1e-6f) v = v * (size / lv);
+    points_.clear();
+    points_.push_back(vertex + u);
+    points_.push_back(vertex + u + v);
+    points_.push_back(vertex + v);
+}
+
+std::unique_ptr<Mobject> RightAngle::clone() const {
+    auto r = std::make_unique<RightAngle>(vertex_, p1_, p2_, size_);
+    r->copy_state_from(*this);
+    r->points_ = points_;
+    return r;
+}
+
+BraceText::BraceText(const Vec2& start, const Vec2& end, const std::string& text,
+                     float brace_height, bool up, const Color& color, float font_size,
+                     float pad) {
+    auto brace = std::make_shared<Brace>(start, end, brace_height, up, color);
+    auto label = std::make_shared<Text>(text, font_size);
+    label->set_color(color);
+    label->move_to(brace->label_point(pad));
+    brace_ = brace.get();
+    label_ = label.get();
+    children_.push_back(std::move(brace));
+    children_.push_back(std::move(label));
 }
 
 // ---------------------------------------------------------------------------
