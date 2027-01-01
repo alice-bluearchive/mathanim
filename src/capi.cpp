@@ -13,6 +13,7 @@
 #include "mathanim/image.hpp"
 #include "mathanim/scene.hpp"
 #include "mathanim/shapes.hpp"
+#include "mathanim/space3d.hpp"
 #include "mathanim/text.hpp"
 #include "mathanim/truetype.hpp"
 
@@ -405,6 +406,204 @@ int ma_scene_render_audio(MaScene* scene, const char* path) {
     }
     set_error("failed to render audio (no audio track or cannot write file)");
     return 0;
+}
+
+// ---- 3D ----
+
+namespace {
+
+mathanim::View3D to_view3d(const MaView3D* v) {
+    mathanim::View3D view;
+    if (!v) return view;
+    view.target = mathanim::Vec3{v->target[0], v->target[1], v->target[2]};
+    view.yaw_deg = v->yaw_deg;
+    view.pitch_deg = v->pitch_deg;
+    view.distance = v->distance;
+    view.fov_deg = v->fov_deg;
+    view.viewport = mathanim::Vec2{v->viewport[0], v->viewport[1]};
+    return view;
+}
+
+bool check_view3d(const MaView3D* v) {
+    if (!v) {
+        set_error("view3d must not be null");
+        return false;
+    }
+    if (!(v->distance > 0.0f) || !(v->viewport[0] > 0.0f) || !(v->viewport[1] > 0.0f)) {
+        set_error("view3d distance and viewport must be positive");
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+int ma_scene_set_view3d(MaScene* scene, const MaView3D* view) {
+    if (!scene || !check_view3d(view)) return -1;
+    scene->scene.set_camera_orientation(to_view3d(view));
+    clear_error();
+    return 1;
+}
+
+int ma_scene_add_axes3d(MaScene* scene, const MaView3D* view, float length, int grid_n,
+                        float grid_step, float r, float g, float b, float a) {
+    if (!scene || !check_view3d(view) || length <= 0.0f) {
+        if (length <= 0.0f) set_error("axis length must be positive");
+        return -1;
+    }
+    auto axes = std::make_shared<mathanim::Axes3D>(to_view3d(view), length, grid_n, grid_step,
+                                                   mathanim::DARK_GREY);
+    mathanim::Color c{r, g, b, a};
+    axes->set_axis_colors(c, c, c);  // 想要三轴异色时用 C++ API 或 Python 的 axis_colors
+    scene->objects.push_back(axes);
+    scene->scene.add(axes);
+    clear_error();
+    return static_cast<int>(scene->objects.size() - 1);
+}
+
+int ma_scene_add_space_curve(MaScene* scene, MaCurve3dFn f, double t0, double t1, int samples,
+                             const MaView3D* view, float r, float g, float b, float a,
+                             float width) {
+    if (!scene || !f || !check_view3d(view)) {
+        if (!f) set_error("curve callback must not be null");
+        return -1;
+    }
+    if (!(t1 > t0) || samples < 2 || width <= 0.0f) {
+        set_error("invalid space curve parameters (need t1 > t0, samples >= 2, width > 0)");
+        return -1;
+    }
+    auto wrap = [f](double t) -> mathanim::Vec3 {
+        float out[3] = {0.0f, 0.0f, 0.0f};
+        f(t, out);
+        return mathanim::Vec3{out[0], out[1], out[2]};
+    };
+    auto curve = std::make_shared<mathanim::SpaceCurve>(wrap, t0, t1, samples, to_view3d(view),
+                                                        mathanim::Color{r, g, b, a}, width);
+    return add_object(scene, curve, 0.0f, 0.0f, mathanim::Color{r, g, b, a});
+}
+
+int ma_scene_add_surface3d(MaScene* scene, MaSurfaceFn f, double u0, double u1, int nu, double v0,
+                           double v1, int nv, const MaView3D* view, float r, float g, float b,
+                           float a, float edge_width, float er, float eg, float eb, float ea,
+                           int fill_mode, int shading, int cull_backface) {
+    if (!scene || !f || !check_view3d(view)) {
+        if (!f) set_error("surface callback must not be null");
+        return -1;
+    }
+    if (!(u1 > u0) || !(v1 > v0) || nu < 1 || nv < 1 || fill_mode < 0 || fill_mode > 3) {
+        set_error("invalid surface parameters (need u1 > u0, v1 > v0, nu >= 1, nv >= 1, "
+                  "fill_mode in 0..3)");
+        return -1;
+    }
+    auto wrap = [f](double u, double v) -> mathanim::Vec3 {
+        float out[3] = {0.0f, 0.0f, 0.0f};
+        f(u, v, out);
+        return mathanim::Vec3{out[0], out[1], out[2]};
+    };
+    auto surface = std::make_shared<mathanim::Surface3D>(
+        wrap, u0, u1, nu, v0, v1, nv, to_view3d(view), mathanim::Color{r, g, b, a}, edge_width,
+        mathanim::Color{er, eg, eb, ea},
+        static_cast<mathanim::SurfaceFillMode>(fill_mode));
+    surface->set_shading(shading != 0);
+    surface->set_cull_backface(cull_backface != 0);
+    return add_object(scene, surface, 0.0f, 0.0f, mathanim::Color{r, g, b, a});
+}
+
+int ma_scene_add_polyhedron3d(MaScene* scene, const float* verts, int n_verts,
+                              const int* faces_flat, const int* offsets, int n_faces,
+                              const MaView3D* view, float r, float g, float b, float a,
+                              float edge_width, float er, float eg, float eb, float ea) {
+    if (!scene || !check_view3d(view)) return -1;
+    if (!verts || n_verts < 4 || !faces_flat || !offsets || n_faces < 1) {
+        set_error("invalid polyhedron data");
+        return -1;
+    }
+    for (int fi = 0; fi < n_faces; ++fi) {
+        if (offsets[fi] < 0 || offsets[fi + 1] <= offsets[fi]) {
+            set_error("polyhedron face offsets must be increasing");
+            return -1;
+        }
+        for (int k = offsets[fi]; k < offsets[fi + 1]; ++k) {
+            if (faces_flat[k] < 0 || faces_flat[k] >= n_verts) {
+                set_error("polyhedron face vertex index out of range");
+                return -1;
+            }
+        }
+    }
+    std::vector<mathanim::Vec3> vv;
+    vv.reserve(static_cast<std::size_t>(n_verts));
+    for (int i = 0; i < n_verts; ++i) {
+        vv.push_back(mathanim::Vec3{verts[3 * i], verts[3 * i + 1], verts[3 * i + 2]});
+    }
+    std::vector<std::vector<int>> ff;
+    ff.reserve(static_cast<std::size_t>(n_faces));
+    for (int fi = 0; fi < n_faces; ++fi) {
+        ff.emplace_back(faces_flat + offsets[fi], faces_flat + offsets[fi + 1]);
+    }
+    auto poly = std::make_shared<mathanim::Polyhedron3D>(
+        std::move(vv), std::move(ff), to_view3d(view), mathanim::Color{r, g, b, a}, edge_width,
+        mathanim::Color{er, eg, eb, ea});
+    return add_object(scene, poly, 0.0f, 0.0f, mathanim::Color{r, g, b, a});
+}
+
+int ma_scene_add_arrow3d(MaScene* scene, float x1, float y1, float z1, float x2, float y2,
+                         float z2, const MaView3D* view, float r, float g, float b, float a,
+                         float width) {
+    if (!scene || !check_view3d(view) || !(width > 0.0f)) {
+        if (!(width > 0.0f)) set_error("arrow width must be positive");
+        return -1;
+    }
+    auto arrow = std::make_shared<mathanim::Arrow3D>(
+        mathanim::Vec3{x1, y1, z1}, mathanim::Vec3{x2, y2, z2}, to_view3d(view),
+        mathanim::Color{r, g, b, a}, width);
+    return add_object(scene, arrow, 0.0f, 0.0f, mathanim::Color{r, g, b, a});
+}
+
+int ma_scene_add_label3d(MaScene* scene, const char* text, float x, float y, float z,
+                         const MaView3D* view, float r, float g, float b, float a,
+                         float font_size) {
+    if (!scene || !text || !*text || !check_view3d(view)) {
+        if (!text || !*text) set_error("label text must not be empty");
+        return -1;
+    }
+    auto label = std::make_shared<mathanim::Label3D>(text, mathanim::Vec3{x, y, z},
+                                                     to_view3d(view),
+                                                     mathanim::Color{r, g, b, a}, font_size);
+    // 3D 标签的位置由锚点投影决定，不走 move_to（避免覆盖重投影结果）
+    scene->objects.push_back(label);
+    scene->scene.add(label);
+    clear_error();
+    return static_cast<int>(scene->objects.size() - 1);
+}
+
+int ma_scene_add_sphere(MaScene* scene, float cx, float cy, float cz, float radius,
+                        const MaView3D* view, float r, float g, float b, float a, int nu, int nv,
+                        float edge_width) {
+    if (!scene || !check_view3d(view) || !(radius > 0.0f)) {
+        if (!(radius > 0.0f)) set_error("sphere radius must be positive");
+        return -1;
+    }
+    auto sphere = mathanim::make_sphere(mathanim::Vec3{cx, cy, cz}, radius, to_view3d(view),
+                                        mathanim::Color{r, g, b, a},
+                                        nu > 0 ? nu : 28, nv > 0 ? nv : 18, edge_width);
+    return add_object(scene, sphere, 0.0f, 0.0f, mathanim::Color{r, g, b, a});
+}
+
+int ma_scene_play_orbit(MaScene* scene, const int* object_ids, int object_count, float to_yaw,
+                        float to_pitch, double duration) {
+    if (!scene || !object_ids || object_count < 1 || !(duration > 0.0)) {
+        set_error("invalid orbit parameters");
+        return -1;
+    }
+    std::vector<mathanim::MobjectPtr> targets;
+    for (int i = 0; i < object_count; ++i) {
+        auto obj = get_object(scene, object_ids[i]);
+        if (!obj) return -1;
+        targets.push_back(obj);
+    }
+    scene->scene.play(mathanim::Orbit(targets, to_yaw, to_pitch, duration));
+    clear_error();
+    return 1;
 }
 
 int ma_scene_render(MaScene* scene, const char* path) {

@@ -1189,6 +1189,10 @@ s.render("demo.mp4")
 `scene.add_viewport(x, y, w, h, camera=(cx, cy, world_width), objects=[...], background, border, border_width)`、
 `scene.clear_viewports()`；音频 `scene.add_sine_wave(...)` 与 `scene.render_audio(...)` 已在上一轮接入。
 
+**3D 绑定**（`View3D` + C 回调）：`scene.set_view3d(yaw=45, pitch=25, distance=10)`、
+`scene.axes3d / space_curve(f(t)→xyz) / surface3d(f(u,v)→xyz, fill_mode=...) / polyhedron3d(vertices, faces) / sphere / arrow3d / label3d / orbit(objects, to_yaw, to_pitch)`；
+回调由绑定层持有引用（keepalive），渲染期间 C 侧会再次调用。
+
 * Windows 下绑定会把 `g++` 所在目录（MinGW 运行时 DLL 位置）加入 `os.add_dll_directory` 与 `PATH`，
   避免 `libstdc++-6.dll` / `libgcc_s_seh-1.dll` 找不到。
 * 无 ffmpeg 时 magic 退化为输出最后一帧 PNG。详见 `python/README.md`。
@@ -1263,7 +1267,7 @@ ctest --test-dir build --output-on-failure
   `CountInFrom`（ValueTracker / DecimalNumber）、`UpdateFromAlphaFunc`、`AlwaysRedraw` 常驻 updater、`Restore`、`FocusOn`；
   **场景子类**：`MovingCameraScene`、`ZoomedScene` 放大框（窗口外像素不变、边框、取景相机动画与乱序确定性、
   窗口越界裁剪）。
-* `tests/test_new_features.cpp`：本轮新增能力 **404 条断言**：三次 Bézier（分割/子段/展平/圆面积/VMobject 形变）、PNG 解码往返与透明通道、`ImageMobject`/`SVGMobject`、`StreamLines`（旋转场同心圆、静态场、零场）、音频波形/混音/WAV、分屏视口（隔离/独立相机/越界）、GIF/APNG/透明 PNG/resume 帧序列、LaTeX 扩展（brace/substack/xarrow/编号/tag/nonumber）、文字 shaping（RTL/阿拉伯连接形/连字）。
+* `tests/test_new_features.cpp`：本轮新增能力 **421 条断言**：三次 Bézier（分割/子段/展平/圆面积/VMobject 形变）、PNG 解码往返与透明通道、`ImageMobject`/`SVGMobject`、`StreamLines`（旋转场同心圆、静态场、零场）、音频波形/混音/WAV、分屏视口（隔离/独立相机/越界）、GIF/APNG/透明 PNG/resume 帧序列、LaTeX 扩展（brace/substack/xarrow/编号/tag/nonumber）、文字 shaping（RTL/阿拉伯连接形/连字）。
 * `tests/ttf_crosscheck.cpp`：本库的 TrueType 解析器与 **fontTools**（业界参考实现）
   逐码位交叉校验 `advance` 与轮廓数——673 个码位 0 不符。
 

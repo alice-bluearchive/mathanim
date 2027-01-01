@@ -47,6 +47,26 @@ s.close()
   表示线性向量场 `F(x,y) = (a*x + b*y, c*x + d*y)`（旋转场默认 `(0,-1,1,0)`）
 - 分屏视口：`s.add_viewport(x, y, w, h, camera=(cx, cy, world_width), objects=[obj, ...], background="black", border="white", border_width=1.5)`，
   `s.clear_viewports()`
+- 3D：`s.set_view3d(yaw=45, pitch=25, distance=10)` 设置场景视角（返回 `View3D`，后续 3D 方法缺省复用）；
+  `s.axes3d(length, grid_n, grid_step, color)`、`s.space_curve(f, t0, t1, samples, color, width)`
+  （`f(t) -> (x,y,z)`，渲染期间会被再次调用）、`s.surface3d(f, u0, u1, nu, v0, v1, nv, fill_mode="solid|translucent|wireframe|solid_wireframe", shading=True, cull_backface=...)`、
+  `s.polyhedron3d(vertices, faces)`、`s.sphere(center, radius)`、`s.arrow3d(start, end)`、`s.label3d(text, pos)`、
+  `s.orbit(objects, to_yaw, to_pitch, duration)` 环绕视角
+
+```python
+# 示例：3D 马鞍面 + 四面体 + 环绕视角
+import math
+with Scene(640, 360, 30) as s:
+    s.set_view3d(yaw=45, pitch=25, distance=10)
+    axes = s.axes3d(length=2.4, grid_n=8, grid_step=0.5, color=(0.7, 0.7, 0.7, 1.0))
+    surf = s.surface3d(lambda u, v: (u, v, 0.35*(u*u - v*v)), -2, 2, 14, -2, 2, 14,
+                       color="#3d6fd6", fill_mode="translucent")
+    tetra = s.polyhedron3d([(0,0,1.2),(1.06,0,-0.4),(-0.53,0.92,-0.4),(-0.53,-0.92,-0.4)],
+                           [[0,1,2],[0,2,3],[0,3,1],[1,3,2]], color="#e04646")
+    s.play(FadeIn(axes, 0.5))
+    s.orbit([axes, surf, tetra], 110.0, 35.0, 2.0)
+    s.render("out/orbit.mp4")
+```
 
 ```python
 # 示例：位图 + SVG + 流线 + 分屏

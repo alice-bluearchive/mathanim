@@ -782,6 +782,85 @@ void test_capi_ext() {
     ma_scene_destroy(sc);
 }
 
+// ---------------------------------------------------------------------------
+// C ABI 3D（Python 绑定依赖：视角 / 坐标系 / 参数曲线 / 曲面 / 多面体 / Orbit）
+// ---------------------------------------------------------------------------
+void test_capi_3d() {
+    std::printf("[capi 3d]\n");
+    ensure_tmp();
+    MaView3D view{};
+    view.target[0] = view.target[1] = view.target[2] = 0.0f;
+    view.yaw_deg = 45.0f;
+    view.pitch_deg = 25.0f;
+    view.distance = 9.0f;
+    view.fov_deg = 38.0f;
+    view.viewport[0] = 10.0f;
+    view.viewport[1] = 6.0f;
+
+    MaScene* sc = ma_scene_create(320, 180, 30);
+    CHECK(sc != nullptr);
+    if (!sc) return;
+    CHECK(ma_scene_set_view3d(sc, &view) == 1);
+
+    int ax = ma_scene_add_axes3d(sc, &view, 2.4f, 0, 0.0f, 0.9f, 0.9f, 0.9f, 1.0f);
+    CHECK(ax >= 0);
+
+    // 螺旋线参数曲线
+    static MaCurve3dFn helix_fn = [](double t, float out[3]) {
+        out[0] = static_cast<float>(1.1 * std::cos(t));
+        out[1] = static_cast<float>(1.1 * std::sin(t));
+        out[2] = static_cast<float>(t / 3.0 - 1.0);
+    };
+    int curve = ma_scene_add_space_curve(sc, helix_fn, -3.0, 3.0, 96, &view, 1.0f, 0.8f, 0.2f,
+                                         1.0f, 0.045f);
+    CHECK(curve >= 0);
+
+    // 参数曲面（马鞍面）
+    static MaSurfaceFn saddle_fn = [](double u, double v, float out[3]) {
+        out[0] = static_cast<float>(u);
+        out[1] = static_cast<float>(v);
+        out[2] = static_cast<float>(0.35 * (u * u - v * v));
+    };
+    int surf = ma_scene_add_surface3d(sc, saddle_fn, -2.0, 2.0, 10, -2.0, 2.0, 10, &view, 0.25f,
+                                      0.5f, 0.9f, 0.9f, 0.0f, 1, 1, 1, 1, 0, 1, 0);
+    CHECK(surf >= 0);
+
+    // 四面体（顶点表 + offsets 面编码）
+    static const float verts[] = {0,    0,    1.2f,  1.06f, 0,    -0.4f, -0.53f, 0.92f, -0.4f,
+                                  -0.53f, -0.92f, -0.4f};
+    static const int faces_flat[] = {0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2};
+    static const int offsets[] = {0, 3, 6, 9, 12};
+    int poly = ma_scene_add_polyhedron3d(sc, verts, 4, faces_flat, offsets, 4, &view, 0.95f,
+                                         0.4f, 0.3f, 0.85f, 0.012f, 1, 1, 1, 0.4f);
+    CHECK(poly >= 0);
+
+    // 球面 + 3D 箭头 + 标签
+    CHECK(ma_scene_add_sphere(sc, 2.2f, 0.0f, 0.0f, 0.8f, &view, 0.85f, 0.3f, 0.3f, 0.9f, 16, 10,
+                              0.0f) >= 0);
+    CHECK(ma_scene_add_arrow3d(sc, 0, 0, 0, 1.6f, 0, 0, &view, 1.0f, 0.85f, 0.2f, 1.0f, 0.04f) >=
+          0);
+    CHECK(ma_scene_add_label3d(sc, "O", 0, 0, 0, &view, 1, 1, 1, 1, 0.4f) >= 0);
+
+    // 环绕视角动画 + 帧渲染
+    int ids[2] = {ax, surf};
+    CHECK(ma_scene_play_orbit(sc, ids, 2, 110.0f, 35.0f, 0.5) == 1);
+    CHECK(ma_scene_render_frame(sc, (kTmp + "/capi_3d.png").c_str(), 0.0) == 1);
+    CHECK(ma_scene_render_frame(sc, (kTmp + "/capi_3d_end.png").c_str(), 0.6) == 1);
+
+    // 参数校验：坏视角 / 零采样 / 坏 offsets / 空回调
+    MaView3D bad = view;
+    bad.distance = 0.0f;
+    CHECK(ma_scene_set_view3d(sc, &bad) < 0);
+    CHECK(ma_scene_add_space_curve(sc, helix_fn, 0.0, 1.0, 1, &view, 1, 1, 1, 1, 0.04f) < 0);
+    static const int bad_offsets[] = {0, 3, 2, 6, 9};
+    CHECK(ma_scene_add_polyhedron3d(sc, verts, 4, faces_flat, bad_offsets, 4, &view, 1, 1, 1, 1,
+                                    0, 1, 1, 1, 1) < 0);
+    CHECK(ma_scene_add_surface3d(sc, nullptr, 0, 1, 2, 0, 1, 2, &view, 1, 1, 1, 1, 0, 1, 1, 1, 1,
+                                 0, 0, 0) < 0);
+    CHECK(ma_scene_play_orbit(sc, nullptr, 0, 10, 10, 1.0) < 0);
+    ma_scene_destroy(sc);
+}
+
 }  // namespace
 
 int main() {
@@ -795,5 +874,6 @@ int main() {
     test_latex_extensions();
     test_text_shaping();
     test_capi_ext();
+    test_capi_3d();
     return mathanim_test::summary("test_new_features");
 }

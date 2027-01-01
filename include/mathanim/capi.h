@@ -90,6 +90,62 @@ MATHANIM_API int ma_scene_add_viewport(MaScene* scene, int x, int y, int width, 
 /// 清空全部分屏视口
 MATHANIM_API int ma_scene_clear_viewports(MaScene* scene);
 
+// ---- 3D ----
+/// 3D 相机视角（球坐标：相机在 target 的 (cos yaw, sin yaw) 方向，z 向上）
+typedef struct MaView3D {
+    float target[3];   ///< 视线目标点
+    float yaw_deg;     ///< 方位角
+    float pitch_deg;   ///< 仰角（>0 俯视，±85°）
+    float distance;    ///< 相机到 target 的距离
+    float fov_deg;     ///< 垂直视场角
+    float viewport[2]; ///< 2D 投影框宽高（世界单位）
+} MaView3D;
+
+/// Python/C 侧参数化函数回调：曲线 f(t) → xyz；回调必须长期有效（渲染期间会再次调用）
+typedef void (*MaCurve3dFn)(double t, float out_xyz[3]);
+/// 曲面 f(u, v) → xyz；同上，回调必须长期有效
+typedef void (*MaSurfaceFn)(double u, double v, float out_xyz[3]);
+
+/// 设置场景级 3D 视角（作用于所有已加入的 3D 对象与之后新加入的 3D 对象）
+MATHANIM_API int ma_scene_set_view3d(MaScene* scene, const MaView3D* view);
+/// 3D 坐标系（可选 xy 网格；三轴 x红 y绿 z蓝）
+MATHANIM_API int ma_scene_add_axes3d(MaScene* scene, const MaView3D* view, float length,
+                                     int grid_n, float grid_step, float r, float g, float b,
+                                     float a);
+/// 3D 参数曲线（samples 个采样点的折线）
+MATHANIM_API int ma_scene_add_space_curve(MaScene* scene, MaCurve3dFn f, double t0, double t1,
+                                          int samples, const MaView3D* view, float r, float g,
+                                          float b, float a, float width);
+/// 3D 参数曲面（nu × nv 面）；fill_mode: 0 实体 1 半透明 2 线框 3 实体+网格线；
+/// shading: Lambert 光照开关；cull_backface: 背面剔除开关（闭合曲面用）
+MATHANIM_API int ma_scene_add_surface3d(MaScene* scene, MaSurfaceFn f, double u0, double u1,
+                                        int nu, double v0, double v1, int nv,
+                                        const MaView3D* view, float r, float g, float b, float a,
+                                        float edge_width, float er, float eg, float eb, float ea,
+                                        int fill_mode, int shading, int cull_backface);
+/// 凸多面体：verts 为 3*n_verts 个坐标；faces 按 offsets 编码（长度 n_faces+1，
+/// face[i] = faces_flat[offsets[i] .. offsets[i+1]-1]，顶点下标沿多边形外围排列）
+MATHANIM_API int ma_scene_add_polyhedron3d(MaScene* scene, const float* verts, int n_verts,
+                                           const int* faces_flat, const int* offsets, int n_faces,
+                                           const MaView3D* view, float r, float g, float b,
+                                           float a, float edge_width, float er, float eg,
+                                           float eb, float ea);
+/// 3D 箭头（直线 + 四翼箭头头部）
+MATHANIM_API int ma_scene_add_arrow3d(MaScene* scene, float x1, float y1, float z1, float x2,
+                                      float y2, float z2, const MaView3D* view, float r, float g,
+                                      float b, float a, float width);
+/// 3D 文字标签（贴在 3D 锚点投影位置，随视角自动重投影）
+MATHANIM_API int ma_scene_add_label3d(MaScene* scene, const char* text, float x, float y, float z,
+                                      const MaView3D* view, float r, float g, float b, float a,
+                                      float font_size);
+/// 球面（经纬参数化 + Lambert 光照）
+MATHANIM_API int ma_scene_add_sphere(MaScene* scene, float cx, float cy, float cz, float radius,
+                                     const MaView3D* view, float r, float g, float b, float a,
+                                     int nu, int nv, float edge_width);
+/// 环绕视角动画：把列出的对象一起从当前 (yaw, pitch) 转到目标角度
+MATHANIM_API int ma_scene_play_orbit(MaScene* scene, const int* object_ids, int object_count,
+                                     float to_yaw_deg, float to_pitch_deg, double duration);
+
 // ---- 音频 ----
 MATHANIM_API int ma_scene_add_sine_wave(MaScene* scene, double freq, double start_time,
                                         double duration, double volume);

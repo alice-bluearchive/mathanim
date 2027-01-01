@@ -255,6 +255,101 @@ _ma_scene_add_viewport = _sig(
 )
 _ma_scene_clear_viewports = _sig("ma_scene_clear_viewports", _c_int, [_c_void_p])
 
+# ---- 3D ----
+class View3D(ctypes.Structure):
+    """3D 相机视角（球坐标：相机在 target 的 (cos yaw, sin yaw) 方向，z 向上）。"""
+
+    _fields_ = [
+        ("target", _c_float * 3),
+        ("yaw_deg", _c_float),
+        ("pitch_deg", _c_float),
+        ("distance", _c_float),
+        ("fov_deg", _c_float),
+        ("viewport", _c_float * 2),
+    ]
+
+    def __init__(self, target=(0.0, 0.0, 0.0), yaw=35.0, pitch=22.0, distance=9.0,
+                 fov=38.0, viewport=(10.0, 6.0)):
+        super().__init__()
+        self.target[0], self.target[1], self.target[2] = (float(v) for v in target)
+        self.yaw_deg = float(yaw)
+        self.pitch_deg = float(pitch)
+        self.distance = float(distance)
+        self.fov_deg = float(fov)
+        self.viewport[0], self.viewport[1] = (float(v) for v in viewport)
+
+
+# C 回调：曲线 f(t) -> (x,y,z)；曲面 f(u,v) -> (x,y,z)。
+# 注意：传入的 Python 函数必须保持引用存活（渲染期间 C 侧会再次调用）。
+CURVE3D_FN = ctypes.CFUNCTYPE(None, _c_double, ctypes.POINTER(_c_float))
+SURFACE_FN = ctypes.CFUNCTYPE(None, _c_double, _c_double, ctypes.POINTER(_c_float))
+
+
+def curve3d_fn(f):
+    """把返回 (x, y, z) 的 Python 函数包成 C 回调。"""
+
+    def _wrap(t, out):
+        x, y, z = f(t)
+        out[0], out[1], out[2] = float(x), float(y), float(z)
+
+    return CURVE3D_FN(_wrap)
+
+
+def surface3d_fn(f):
+    """把返回 (x, y, z) 的 Python 函数 f(u, v) 包成 C 回调。"""
+
+    def _wrap(u, v, out):
+        x, y, z = f(u, v)
+        out[0], out[1], out[2] = float(x), float(y), float(z)
+
+    return SURFACE_FN(_wrap)
+
+
+_ma_scene_set_view3d = _sig("ma_scene_set_view3d", _c_int, [_c_void_p, ctypes.POINTER(View3D)])
+_ma_scene_add_axes3d = _sig(
+    "ma_scene_add_axes3d",
+    _c_int,
+    [_c_void_p, ctypes.POINTER(View3D), _c_float, _c_int, _c_float] + [_c_float] * 4,
+)
+_ma_scene_add_space_curve = _sig(
+    "ma_scene_add_space_curve",
+    _c_int,
+    [_c_void_p, CURVE3D_FN, _c_double, _c_double, _c_int, ctypes.POINTER(View3D)] + [_c_float] * 5,
+)
+_ma_scene_add_surface3d = _sig(
+    "ma_scene_add_surface3d",
+    _c_int,
+    [_c_void_p, SURFACE_FN, _c_double, _c_double, _c_int, _c_double, _c_double, _c_int,
+     ctypes.POINTER(View3D)] + [_c_float] * 9 + [_c_int] * 3,
+)
+_ma_scene_add_polyhedron3d = _sig(
+    "ma_scene_add_polyhedron3d",
+    _c_int,
+    [_c_void_p, ctypes.POINTER(_c_float), _c_int, ctypes.POINTER(_c_int), ctypes.POINTER(_c_int),
+     _c_int, ctypes.POINTER(View3D)] + [_c_float] * 9,
+)
+_ma_scene_add_arrow3d = _sig(
+    "ma_scene_add_arrow3d",
+    _c_int,
+    [_c_void_p] + [_c_float] * 6 + [ctypes.POINTER(View3D)] + [_c_float] * 5,
+)
+_ma_scene_add_label3d = _sig(
+    "ma_scene_add_label3d",
+    _c_int,
+    [_c_void_p, _c_char_p] + [_c_float] * 3 + [ctypes.POINTER(View3D)] + [_c_float] * 5,
+)
+_ma_scene_add_sphere = _sig(
+    "ma_scene_add_sphere",
+    _c_int,
+    [_c_void_p] + [_c_float] * 4 + [ctypes.POINTER(View3D)] + [_c_float] * 4 + [_c_int] * 2
+    + [_c_float],
+)
+_ma_scene_play_orbit = _sig(
+    "ma_scene_play_orbit",
+    _c_int,
+    [_c_void_p, _int_p, _c_int, _c_float, _c_float, _c_double],
+)
+
 _ma_scene_wait = _sig("ma_scene_wait", None, [_c_void_p, _c_double])
 _ma_scene_duration = _sig("ma_scene_duration", _c_double, [_c_void_p])
 
@@ -454,6 +549,8 @@ class Scene:
         self.width = width
         self.height = height
         self.fps = fps
+        self._keepalive: list[object] = []  # 3D C 回调等：防 GC（C 侧渲染期间还会调用）
+        self._view3d: View3D | None = None  # 最近一次 set_view3d 的视角
         Scene.last_created = self
 
     def close(self) -> None:
@@ -629,6 +726,129 @@ class Scene:
 
     def clear_viewports(self) -> "Scene":
         if not _ma_scene_clear_viewports(self._ptr):
+            raise RuntimeError(_error_message())
+        return self
+
+    # ---- 3D ----
+    def set_view3d(self, view: View3D | None = None, **kw) -> View3D:
+        """设置场景级 3D 视角；不传 view 时按关键字参数新建。返回生效的 View3D。"""
+        v = view or View3D(**kw)
+        if not _ma_scene_set_view3d(self._ptr, ctypes.byref(v)):
+            raise RuntimeError(_error_message())
+        self._view3d = v
+        return v
+
+    def _resolve_view(self, view: View3D | None) -> View3D:
+        if view is not None:
+            return view
+        if getattr(self, "_view3d", None) is not None:
+            return self._view3d
+        return View3D()
+
+    def axes3d(self, length: float = 2.4, grid_n: int = 0, grid_step: float = 0.5,
+               color="white", view: View3D | None = None) -> Mobject:
+        """添加 3D 坐标系（可选 xy 网格）。"""
+        v = self._resolve_view(view)
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_axes3d(self._ptr, ctypes.byref(v), float(length), int(grid_n),
+                                   float(grid_step), r, g, b, a)
+        return Mobject(self, self._check_id(oid, "axes3d"))
+
+    def space_curve(self, f, t0: float = 0.0, t1: float = 6.283185307179586,
+                    samples: int = 96, color="yellow", width: float = 0.04,
+                    view: View3D | None = None) -> Mobject:
+        """添加 3D 参数曲线 f(t) -> (x, y, z)；f 在渲染期间会被再次调用。"""
+        v = self._resolve_view(view)
+        cb = curve3d_fn(f)
+        self._keepalive.append(cb)  # 防 GC：C 侧渲染时还会调用
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_space_curve(self._ptr, cb, float(t0), float(t1), int(samples),
+                                        ctypes.byref(v), r, g, b, a, float(width))
+        return Mobject(self, self._check_id(oid, "space_curve"))
+
+    def surface3d(self, f, u0: float = -1.5, u1: float = 1.5, nu: int = 16,
+                  v0: float = -1.5, v1: float = 1.5, nv: int = 16,
+                  color="blue", edge_width: float = 0.0, edge_color=None,
+                  fill_mode: str = "solid", shading: bool = True,
+                  cull_backface: bool = False, view: View3D | None = None) -> Mobject:
+        """添加 3D 参数曲面 f(u, v) -> (x, y, z)；fill_mode: solid/translucent/wireframe/solid_wireframe。"""
+        v = self._resolve_view(view)
+        modes = {"solid": 0, "translucent": 1, "wireframe": 2, "solid_wireframe": 3}
+        if fill_mode not in modes:
+            raise ValueError(f"fill_mode must be one of {sorted(modes)}")
+        cb = surface3d_fn(f)
+        self._keepalive.append(cb)
+        r, g, b, a = _parse_color(color)
+        er, eg, eb, ea = _parse_color(edge_color or (1.0, 1.0, 1.0, 0.35))
+        oid = _ma_scene_add_surface3d(
+            self._ptr, cb, float(u0), float(u1), int(nu), float(v0), float(v1), int(nv),
+            ctypes.byref(v), r, g, b, a, float(edge_width), er, eg, eb, ea,
+            modes[fill_mode], 1 if shading else 0, 1 if cull_backface else 0,
+        )
+        return Mobject(self, self._check_id(oid, "surface3d"))
+
+    def polyhedron3d(self, vertices, faces, color="blue", edge_width: float = 0.012,
+                     edge_color=None, view: View3D | None = None) -> Mobject:
+        """添加凸多面体：vertices 为 [(x,y,z), ...]；faces 为每面顶点下标列表的列表。"""
+        v = self._resolve_view(view)
+        flat_v = (ctypes.c_float * (3 * len(vertices)))(
+            *[float(c) for p in vertices for c in p])
+        sizes = [len(fc) for fc in faces]
+        offsets, acc = [], 0
+        for n in sizes:
+            offsets.append(acc)
+            acc += n
+        offsets.append(acc)
+        flat_f = (ctypes.c_int * acc)(*[int(i) for fc in faces for i in fc])
+        off_arr = (ctypes.c_int * len(offsets))(*offsets)
+        r, g, b, a = _parse_color(color)
+        er, eg, eb, ea = _parse_color(edge_color or (1.0, 1.0, 1.0, 0.35))
+        oid = _ma_scene_add_polyhedron3d(
+            self._ptr, flat_v, len(vertices), flat_f, off_arr, len(faces),
+            ctypes.byref(v), r, g, b, a, float(edge_width), er, eg, eb, ea,
+        )
+        return Mobject(self, self._check_id(oid, "polyhedron3d"))
+
+    def arrow3d(self, start, end, color="yellow", width: float = 0.04,
+                view: View3D | None = None) -> Mobject:
+        """添加 3D 箭头（start/end 为 (x, y, z)）。"""
+        v = self._resolve_view(view)
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_arrow3d(self._ptr, float(start[0]), float(start[1]), float(start[2]),
+                                    float(end[0]), float(end[1]), float(end[2]),
+                                    ctypes.byref(v), r, g, b, a, float(width))
+        return Mobject(self, self._check_id(oid, "arrow3d"))
+
+    def label3d(self, text: str, pos, color="white", font_size: float = 0.4,
+                view: View3D | None = None) -> Mobject:
+        """添加 3D 文字标签（贴在 3D 锚点投影位置，随视角自动重投影）。"""
+        v = self._resolve_view(view)
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_label3d(self._ptr, _encode(text), float(pos[0]), float(pos[1]),
+                                    float(pos[2]), ctypes.byref(v), r, g, b, a,
+                                    float(font_size))
+        return Mobject(self, self._check_id(oid, "label3d"))
+
+    def sphere(self, center, radius: float, color="blue", nu: int = 28, nv: int = 18,
+               edge_width: float = 0.0, view: View3D | None = None) -> Mobject:
+        """添加球面（经纬参数化 + Lambert 光照 + 可选背面剔除）。"""
+        v = self._resolve_view(view)
+        r, g, b, a = _parse_color(color)
+        oid = _ma_scene_add_sphere(self._ptr, float(center[0]), float(center[1]),
+                                   float(center[2]), float(radius), ctypes.byref(v),
+                                   r, g, b, a, int(nu), int(nv), float(edge_width))
+        return Mobject(self, self._check_id(oid, "sphere"))
+
+    def orbit(self, objects, to_yaw: float, to_pitch: float, duration: float = 1.0) -> "Scene":
+        """环绕视角动画：把列出的 3D 对象一起从当前角度转到 (to_yaw, to_pitch)。"""
+        ids: list[int] = []
+        for obj in objects:
+            if not isinstance(obj, Mobject) or obj.scene is not self:
+                raise ValueError("orbit objects must belong to this Scene")
+            ids.append(obj.id)
+        arr = (ctypes.c_int * len(ids))(*ids)
+        if not _ma_scene_play_orbit(self._ptr, arr, len(ids), float(to_yaw), float(to_pitch),
+                                    float(duration)):
             raise RuntimeError(_error_message())
         return self
 
