@@ -39,3 +39,5 @@ tmp/
 # 本地 IDE / 安全扫描产物
 .security/
 .codeartsdoer/
+tmp_*.cpp
+tmp_*.exe
