@@ -1137,6 +1137,11 @@ scene.add_viewport(632, 330, 300, 190, cam, {lens},
 `arabic_presentation_form`（阿拉伯字母孤立/词首/词中/词尾呈现形 U+FE70..FEFF）；`Text::rebuild()` 自动做
 阿拉伯连接形替换、拉丁连字（ff/fi/fl/ffi/ffl，字体有字形才替换）与 RTL 视觉序重排。
 
+**OpenType GSUB / GPOS**（2027-01-01）：TrueType 解析器新增 `Font::ligature_gid(seq)`（GSUB 'liga'/'rlig'
+连字查找，含 Extension 包装）与 `Font::kerning_em(left, right)`（GPOS 'kern' PairPos Format 1/2 + 旧式
+kern 表兜底）；`Text::rebuild()` 自动应用——带 GSUB 的字体走真实 OpenType 连字规则，相邻字形自动加
+字距（如 Times "AV" 收窄 -0.129 em）。自带 KaTeX 字体子集不含这些表，行为不变。
+
 ### SDL2 实时预览（P0-1，可选）
 
 ```bash
@@ -1267,7 +1272,7 @@ ctest --test-dir build --output-on-failure
   `CountInFrom`（ValueTracker / DecimalNumber）、`UpdateFromAlphaFunc`、`AlwaysRedraw` 常驻 updater、`Restore`、`FocusOn`；
   **场景子类**：`MovingCameraScene`、`ZoomedScene` 放大框（窗口外像素不变、边框、取景相机动画与乱序确定性、
   窗口越界裁剪）。
-* `tests/test_new_features.cpp`：本轮新增能力 **421 条断言**：三次 Bézier（分割/子段/展平/圆面积/VMobject 形变）、PNG 解码往返与透明通道、`ImageMobject`/`SVGMobject`、`StreamLines`（旋转场同心圆、静态场、零场）、音频波形/混音/WAV、分屏视口（隔离/独立相机/越界）、GIF/APNG/透明 PNG/resume 帧序列、LaTeX 扩展（brace/substack/xarrow/编号/tag/nonumber）、文字 shaping（RTL/阿拉伯连接形/连字）。
+* `tests/test_new_features.cpp`：本轮新增能力 **431 条断言**：三次 Bézier（分割/子段/展平/圆面积/VMobject 形变）、PNG 解码往返与透明通道、`ImageMobject`/`SVGMobject`、`StreamLines`（旋转场同心圆、静态场、零场）、音频波形/混音/WAV、分屏视口（隔离/独立相机/越界）、GIF/APNG/透明 PNG/resume 帧序列、LaTeX 扩展（brace/substack/xarrow/编号/tag/nonumber）、文字 shaping（RTL/阿拉伯连接形/连字）。
 * `tests/ttf_crosscheck.cpp`：本库的 TrueType 解析器与 **fontTools**（业界参考实现）
   逐码位交叉校验 `advance` 与轮廓数——673 个码位 0 不符。
 

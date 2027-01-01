@@ -90,8 +90,25 @@ public:
     /// 取字形轮廓；字符不存在时返回 nullptr
     const GlyphOutline* glyph(char32_t codepoint) const;
 
+    /// 按字形编号取轮廓（GSUB 连字结果没有 cmap 映射时用）；编号非法返回 nullptr
+    const GlyphOutline* glyph_by_id(std::uint16_t gid) const;
+
     /// 字体里是否有这个字符（可用于判断要不要切回退字体）
     bool has_glyph(char32_t codepoint) const;
+
+    /// Unicode → 字形编号（0 = 无映射）
+    std::uint16_t glyph_id(char32_t codepoint) const;
+
+    /// 字体是否带 GSUB 表（OpenType 连字 / 替换规则）
+    bool has_gsub() const { return gsub_off_ != 0; }
+
+    /// GSUB 连字查找（特征 'liga' / 'rlig'）：seq 为字形编号序列（先取最长匹配），
+    /// 返回连字字形编号；无匹配返回 0。表在首次调用时惰性解析。
+    std::uint16_t ligature_gid(const std::vector<std::uint16_t>& seq) const;
+
+    /// GPOS 'kern' 字距（em 单位，负值 = 两字靠拢；无 GPOS kern 时查旧式 kern 表，
+    /// 都没有返回 0）。表在首次调用时惰性解析。
+    float kerning_em(std::uint16_t left, std::uint16_t right) const;
 
     /// 量一段 UTF-8 文本的宽度（em 单位）
     static float measure(const std::string& utf8, const Font& font);
@@ -116,6 +133,43 @@ private:
     std::uint16_t lookup_glyph(char32_t codepoint) const;
     /// 字形编号 → advance width（em 单位）
     float advance_of(std::uint16_t index) const;
+
+    // ---- GSUB / GPOS / kern（惰性解析，见 truetype.cpp）----
+    /// Coverage 表 → 字形所在下标（-1 = 不在）
+    int coverage_index(std::size_t off, std::uint16_t gid) const;
+    /// ClassDef 表 → 字形的类（0 = 默认）
+    std::uint16_t class_of(std::size_t off, std::uint16_t gid) const;
+    /// 解析 GSUB 'liga'/'rlig' 查找表到 lig_table_
+    void build_lig_table() const;
+    /// 解析 GPOS 'kern' 对间距（Format 1 / 2 子表）与旧式 kern 表
+    void build_kern_table() const;
+
+    /// GSUB 连字：first 字形 → {剩余成分序列, 连字字形}（按剩余成分数降序存放）
+    struct LigEntry {
+        std::vector<std::uint16_t> rest;
+        std::uint16_t lig{0};
+    };
+    std::size_t gsub_off_{0};
+    std::size_t gpos_off_{0};
+    std::size_t kern_off_{0};  // 旧式 kern 表（部分字体没有 GPOS）
+    mutable bool lig_built_{false};
+    mutable bool kern_built_{false};
+    mutable std::map<std::uint16_t, std::vector<LigEntry>> lig_table_;
+    /// GPOS PairPositioning Format 2（类基）子表
+    struct KernFmt2 {
+        std::size_t sub_off{0};
+        std::size_t cov_off{0};
+        std::size_t cd1_off{0};
+        std::size_t cd2_off{0};
+        std::uint16_t class2_count{0};
+        std::size_t vf1_len{0};   ///< valueFormat1 的字节数
+        std::size_t stride{0};    ///< vf1_len + vf2_len
+    };
+    mutable std::vector<KernFmt2> kern_fmt2_;
+    /// GPOS PairPositioning Format 1 子表（sub_off 指向子表头）
+    mutable std::vector<std::size_t> kern_fmt1_;
+    /// 旧式 kern 表：key = (left << 16) | right → 字体单位的水平字距
+    mutable std::map<std::uint32_t, std::int16_t> kern_pairs_;
 
     std::string path_;
     std::string family_;

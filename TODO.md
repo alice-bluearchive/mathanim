@@ -254,7 +254,7 @@
 * **Python 绑定新增接口**：✅ 2026-12-31 已补 `image/svg/stream_lines/add_viewport/clear_viewports` 与 C ABI 对应函数，`test_new_features` 421 checks、ctest 6/6；同日补齐 3D 接口（set_view3d/axes3d/space_curve/surface3d/polyhedron3d/sphere/arrow3d/label3d/orbit）。
 
 * **P3-2 OpenGL / Skia 后端**：已抽 `ICanvas` 接口（`include/mathanim/icanvas.hpp`，2026-12-27）；仍缺 `MATHANIM_RENDER_BACKEND=software|skia|gl` 选项与真实 GL/Skia 后端实现（独立 TU 编译 + 三后端视觉一致性对比）。
-* **P2-2 的 GSUB / GPOS / OpenType MATH 表**：自带 KaTeX 字体子集不含这些表，解析器也未实现；当前 shaping 由内置规则 + Unicode 呈现形完成。
+* **P2-2 的 GSUB / GPOS / OpenType MATH 表**：✅ GSUB（'liga'/'rlig' 连字，含 Extension type 7）与 GPOS（'kern' PairPos Format 1/2，含 Extension type 9 + 旧式 kern 表兜底）已实现（2027-01-01），用 Windows 系统字体验证（Times AV = -264/2048 与 fontTools 一致）；OpenType MATH 表仍未做（自带 KaTeX 字体子集不含这些表）。
 * **P0-1 / P3-1 的实机验证**：SDL2 窗口与 macOS 构建需要在有对应环境的机器或 GitHub Actions 上跑一遍。
 
 ## 建议执行顺序

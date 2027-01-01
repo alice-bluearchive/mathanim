@@ -226,7 +226,7 @@ bool Font::parse_tables(const std::vector<std::uint8_t>& data) {
     const std::uint16_t num_tables = rd_u16(data, header_base + 4);
     std::size_t dir = header_base + 12;
     std::size_t head = 0, maxp = 0, hhea = 0, hmtx = 0, loca = 0, glyf = 0;
-    std::size_t cmap = 0, name = 0;
+    std::size_t cmap = 0, name = 0, gsub = 0, gpos = 0, kern = 0;
     std::size_t loca_len = 0, glyf_len = 0, hmtx_len = 0;
 
     for (std::uint16_t i = 0; i < num_tables; ++i) {
@@ -245,6 +245,9 @@ bool Font::parse_tables(const std::vector<std::uint8_t>& data) {
         else if (t == "glyf") { glyf = off; glyf_len = len; }
         else if (t == "cmap") cmap = off;
         else if (t == "name") name = off;
+        else if (t == "GSUB") gsub = off;
+        else if (t == "GPOS") gpos = off;
+        else if (t == "kern") kern = off;
 
         dir += 16;
     }
@@ -261,6 +264,9 @@ bool Font::parse_tables(const std::vector<std::uint8_t>& data) {
     loca_len_ = loca_len;
     glyf_off_ = glyf;
     glyf_len_ = glyf_len;
+    gsub_off_ = gsub;
+    gpos_off_ = gpos;
+    kern_off_ = kern;
 
     units_per_em_ = static_cast<float>(rd_u16(data, head + 18));
     if (units_per_em_ <= 0.0f) units_per_em_ = 1000.0f;
@@ -463,6 +469,365 @@ float Font::advance_of(std::uint16_t index) const {
                                                          : static_cast<std::uint16_t>(number_of_h_metrics_ - 1);
     const std::size_t off = hmtx_off_ + static_cast<std::size_t>(i) * 4;
     return static_cast<float>(rd_u16(data_, off)) / units_per_em_;
+}
+
+// ---------------------------------------------------------------------------
+// 字形编号访问 + GSUB 连字 + GPOS/kern 字距
+// ---------------------------------------------------------------------------
+
+const GlyphOutline* Font::glyph_by_id(std::uint16_t gid) const {
+    if (gid == 0 || gid >= num_glyphs_) return nullptr;
+    auto it = glyph_cache_.find(gid);
+    if (it != glyph_cache_.end()) return &it->second;
+    GlyphOutline outline;
+    outline.advance = advance_of(gid);
+    if (!build_glyph(gid, outline, 0)) return nullptr;
+    auto res = glyph_cache_.emplace(gid, std::move(outline));
+    return &res.first->second;
+}
+
+std::uint16_t Font::glyph_id(char32_t codepoint) const { return lookup_glyph(codepoint); }
+
+/// Coverage 表：字形 → 下标（-1 = 不在）
+int Font::coverage_index(std::size_t off, std::uint16_t gid) const {
+    if (off == 0 || off + 4 > data_.size()) return -1;
+    const std::uint16_t fmt = rd_u16(data_, off);
+    const std::uint16_t n = rd_u16(data_, off + 2);
+    if (fmt == 1) {
+        // glyphCount + glyphArray（升序）
+        std::size_t lo = 0, hi = n;
+        while (lo < hi) {
+            const std::size_t mid = (lo + hi) / 2;
+            const std::uint16_t g = rd_u16(data_, off + 4 + mid * 2);
+            if (g < gid) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo < n && rd_u16(data_, off + 4 + lo * 2) == gid)
+            return static_cast<int>(lo);
+        return -1;
+    }
+    if (fmt == 2) {
+        // RangeRecords：start, end, startCoverageIndex（升序、不重叠）
+        std::size_t lo = 0, hi = n;
+        while (lo < hi) {
+            const std::size_t mid = (lo + hi) / 2;
+            const std::size_t rec = off + 4 + mid * 6;
+            if (rd_u16(data_, rec + 2) < gid) lo = mid + 1;  // end < gid
+            else hi = mid;
+        }
+        if (lo < n) {
+            const std::size_t rec = off + 4 + lo * 6;
+            const std::uint16_t start = rd_u16(data_, rec);
+            const std::uint16_t end = rd_u16(data_, rec + 2);
+            if (gid >= start && gid <= end)
+                return static_cast<int>(rd_u16(data_, rec + 4)) + static_cast<int>(gid - start);
+        }
+        return -1;
+    }
+    return -1;
+}
+
+/// ClassDef 表：字形 → 类（0 = 默认）
+std::uint16_t Font::class_of(std::size_t off, std::uint16_t gid) const {
+    if (off == 0 || off + 4 > data_.size()) return 0;
+    const std::uint16_t fmt = rd_u16(data_, off);
+    if (fmt == 1) {
+        const std::uint16_t start = rd_u16(data_, off + 2);
+        const std::uint16_t n = rd_u16(data_, off + 4);
+        if (gid >= start && gid < static_cast<std::uint32_t>(start) + n)
+            return rd_u16(data_, off + 6 + static_cast<std::size_t>(gid - start) * 2);
+        return 0;
+    }
+    if (fmt == 2) {
+        const std::uint16_t n = rd_u16(data_, off + 2);
+        std::size_t lo = 0, hi = n;
+        while (lo < hi) {
+            const std::size_t mid = (lo + hi) / 2;
+            const std::size_t rec = off + 4 + mid * 6;
+            if (rd_u16(data_, rec + 2) < gid) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo < n) {
+            const std::size_t rec = off + 4 + lo * 6;
+            if (gid >= rd_u16(data_, rec) && gid <= rd_u16(data_, rec + 2))
+                return rd_u16(data_, rec + 4);
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/// ValueRecord 里某个 bit 对应字段的字节偏移（每字段 2 字节，按 bit 序排布）
+static std::size_t value_field_offset(std::uint16_t format, int bit) {
+    const std::uint16_t mask = static_cast<std::uint16_t>((1u << bit) - 1u);
+    int count = 0;
+    for (int b = 0; b < bit && b < 16; ++b) {
+        if (format & (1u << b)) ++count;
+    }
+    (void)mask;
+    return static_cast<std::size_t>(count) * 2;
+}
+
+static std::size_t value_record_size(std::uint16_t format) {
+    std::size_t n = 0;
+    for (int b = 0; b < 16; ++b) {
+        if (format & (1u << b)) ++n;
+    }
+    return n * 2;
+}
+
+/// GPOS PairPos Format 1：从 PairSet 里二分查 second 字形
+static std::int16_t pairpos_fmt1_value(const std::vector<std::uint8_t>& d, std::size_t sub,
+                                       std::uint16_t cov_idx, std::uint16_t right) {
+    const std::uint16_t vf1 = rd_u16(d, sub + 4);
+    const std::uint16_t vf2 = rd_u16(d, sub + 6);
+    const std::uint16_t pair_set_count = rd_u16(d, sub + 8);
+    if (cov_idx >= pair_set_count) return 0;
+    const std::size_t pair_set =
+        sub + rd_u16(d, sub + 10 + static_cast<std::size_t>(cov_idx) * 2);
+    const std::uint16_t n = rd_u16(d, pair_set);
+    const std::size_t rec_len = 2 + value_record_size(vf1) + value_record_size(vf2);
+    std::size_t lo = 0, hi = n;
+    while (lo < hi) {
+        const std::size_t mid = (lo + hi) / 2;
+        const std::uint16_t g = rd_u16(d, pair_set + 2 + mid * rec_len);
+        if (g < right) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo >= n || rd_u16(d, pair_set + 2 + lo * rec_len) != right) return 0;
+    // xAdvance 是 valueFormat1 的 bit 2；bit 2 没设就没有水平字距
+    if (!(vf1 & 0x0004)) return 0;
+    return rd_i16(d, pair_set + 2 + lo * rec_len + 2 + value_field_offset(vf1, 2));
+}
+
+void Font::build_lig_table() const {
+    lig_built_ = true;
+    if (gsub_off_ == 0 || gsub_off_ + 10 > data_.size()) return;
+    const std::size_t script_list = gsub_off_ + rd_u16(data_, gsub_off_ + 4);
+    const std::size_t feature_list = gsub_off_ + rd_u16(data_, gsub_off_ + 6);
+    const std::size_t lookup_list = gsub_off_ + rd_u16(data_, gsub_off_ + 8);
+
+    // 收集 'liga' / 'rlig' 特征引用的查找（遍历所有语言系统，脚本不限）
+    std::vector<std::uint16_t> lookups;
+    {
+        const std::uint16_t feature_count = rd_u16(data_, feature_list);
+        for (std::uint16_t fi = 0; fi < feature_count; ++fi) {
+            const std::size_t rec = feature_list + 2 + static_cast<std::size_t>(fi) * 6;
+            const char tag[5] = {static_cast<char>(data_[rec]), static_cast<char>(data_[rec + 1]),
+                                 static_cast<char>(data_[rec + 2]), static_cast<char>(data_[rec + 3]),
+                                 0};
+            const bool is_liga = std::memcmp(tag, "liga", 4) == 0 ||
+                                 std::memcmp(tag, "rlig", 4) == 0;
+            if (!is_liga) continue;
+            const std::size_t feature = feature_list + rd_u16(data_, rec + 4);
+            const std::uint16_t count = rd_u16(data_, feature + 2);
+            for (std::uint16_t k = 0; k < count; ++k) {
+                lookups.push_back(rd_u16(data_, feature + 4 + static_cast<std::size_t>(k) * 2));
+            }
+        }
+    }
+
+    const std::uint16_t lookup_count = rd_u16(data_, lookup_list);
+    for (std::uint16_t li : lookups) {
+        if (li >= lookup_count) continue;
+        const std::size_t lookup = lookup_list + rd_u16(data_, lookup_list + 2 + static_cast<std::size_t>(li) * 2);
+        std::uint16_t type = rd_u16(data_, lookup);
+        const std::uint16_t sub_count = rd_u16(data_, lookup + 4);
+        if (type != 4 && type != 7) continue;  // 4 = LigatureSubst，7 = Extension 包装
+        for (std::uint16_t si = 0; si < sub_count; ++si) {
+            std::size_t sub = lookup + rd_u16(data_, lookup + 6 + static_cast<std::size_t>(si) * 2);
+            std::uint16_t inner_type = type;  // 不污染外层 type（每个子表独立解包）
+            if (inner_type == 7) {
+                // ExtensionSubstFormat1：extensionLookupType + 32 位偏移（相对子表头）
+                if (rd_u16(data_, sub) != 1) continue;
+                inner_type = rd_u16(data_, sub + 2);
+                if (inner_type != 4) continue;
+                sub += rd_u32(data_, sub + 4);
+            }
+            const std::size_t cov = sub + rd_u16(data_, sub + 2);
+            const std::uint16_t set_count = rd_u16(data_, sub + 4);
+            // Coverage 表第 idx 个字形（format 1 直取；format 2 走 RangeRecord）
+            auto cov_glyph = [&](std::size_t off, std::uint16_t idx) -> std::uint16_t {
+                if (off + 4 > data_.size()) return 0;
+                const std::uint16_t fmt = rd_u16(data_, off);
+                const std::uint16_t n = rd_u16(data_, off + 2);
+                if (fmt == 1) return idx < n ? rd_u16(data_, off + 4 + static_cast<std::size_t>(idx) * 2) : 0;
+                if (fmt == 2) {
+                    for (std::uint16_t r = 0; r < n; ++r) {
+                        const std::size_t rec = off + 4 + static_cast<std::size_t>(r) * 6;
+                        const std::uint16_t start = rd_u16(data_, rec);
+                        const std::uint16_t end = rd_u16(data_, rec + 2);
+                        const std::uint32_t base = rd_u16(data_, rec + 4);
+                        if (idx >= base && idx - base <= end - start)
+                            return static_cast<std::uint16_t>(start + (idx - base));
+                        if (base > idx) break;
+                    }
+                }
+                return 0;
+            };
+            for (std::uint16_t st = 0; st < set_count; ++st) {
+                const std::size_t set = sub + rd_u16(data_, sub + 6 + static_cast<std::size_t>(st) * 2);
+                // 标准规定：LigatureSet 第 st 个对应 Coverage 第 st 个字形（连字首成分）
+                const std::uint16_t first = cov_glyph(cov, st);
+                if (first == 0) continue;
+                // LigatureSet = ligatureCount + Ligature 偏移数组；Ligature = ligGlyph +
+                // compCount + 剩余成分（compCount - 1 个）
+                const std::uint16_t lig_count = rd_u16(data_, set);
+                for (std::uint16_t lgi = 0; lgi < lig_count; ++lgi) {
+                    const std::size_t lig = set + rd_u16(data_, set + 2 + static_cast<std::size_t>(lgi) * 2);
+                    const std::uint16_t lig_glyph = rd_u16(data_, lig);
+                    const std::uint16_t comp = rd_u16(data_, lig + 2);
+                    if (comp < 2 || lig_glyph == 0) continue;
+                    LigEntry entry;
+                    entry.lig = lig_glyph;
+                    for (std::uint16_t k = 1; k < comp; ++k) {
+                        entry.rest.push_back(
+                            rd_u16(data_, lig + 4 + static_cast<std::size_t>(k - 1) * 2));
+                    }
+                    lig_table_[first].push_back(std::move(entry));
+                }
+            }
+        }
+    }
+    // 每个首字形的候选按"剩余成分数"降序 → ligature_gid 先试最长匹配
+    for (auto& kv : lig_table_) {
+        std::stable_sort(kv.second.begin(), kv.second.end(),
+                         [](const LigEntry& a, const LigEntry& b) {
+                             return a.rest.size() > b.rest.size();
+                         });
+    }
+}
+
+std::uint16_t Font::ligature_gid(const std::vector<std::uint16_t>& seq) const {
+    if (!lig_built_) build_lig_table();
+    if (seq.size() < 2) return 0;
+    auto it = lig_table_.find(seq[0]);
+    if (it == lig_table_.end()) return 0;
+    for (const LigEntry& e : it->second) {
+        if (seq.size() < 1 + e.rest.size()) continue;
+        bool ok = true;
+        for (std::size_t k = 0; k < e.rest.size(); ++k) {
+            if (seq[1 + k] != e.rest[k]) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) return e.lig;
+    }
+    return 0;
+}
+
+void Font::build_kern_table() const {
+    kern_built_ = true;
+    // ---- GPOS 'kern' 特征（PairPositioning type 2）----
+    if (gpos_off_ != 0 && gpos_off_ + 10 <= data_.size()) {
+        const std::size_t feature_list = gpos_off_ + rd_u16(data_, gpos_off_ + 6);
+        const std::size_t lookup_list = gpos_off_ + rd_u16(data_, gpos_off_ + 8);
+        std::vector<std::uint16_t> lookups;
+        const std::uint16_t feature_count = rd_u16(data_, feature_list);
+        for (std::uint16_t fi = 0; fi < feature_count; ++fi) {
+            const std::size_t rec = feature_list + 2 + static_cast<std::size_t>(fi) * 6;
+            const char tag[5] = {static_cast<char>(data_[rec]), static_cast<char>(data_[rec + 1]),
+                                 static_cast<char>(data_[rec + 2]), static_cast<char>(data_[rec + 3]),
+                                 0};
+            if (std::memcmp(tag, "kern", 4) != 0) continue;
+            const std::size_t feature = feature_list + rd_u16(data_, rec + 4);
+            const std::uint16_t count = rd_u16(data_, feature + 2);
+            for (std::uint16_t k = 0; k < count; ++k) {
+                lookups.push_back(rd_u16(data_, feature + 4 + static_cast<std::size_t>(k) * 2));
+            }
+        }
+        const std::uint16_t lookup_count = rd_u16(data_, lookup_list);
+        for (std::uint16_t li : lookups) {
+            if (li >= lookup_count) continue;
+            const std::size_t lookup =
+                lookup_list + rd_u16(data_, lookup_list + 2 + static_cast<std::size_t>(li) * 2);
+            std::uint16_t type = rd_u16(data_, lookup);
+            const std::uint16_t sub_count = rd_u16(data_, lookup + 4);
+            if (type != 2 && type != 9) continue;  // 2 = PairPositioning，9 = Extension 包装
+            for (std::uint16_t si = 0; si < sub_count; ++si) {
+                std::size_t sub =
+                    lookup + rd_u16(data_, lookup + 6 + static_cast<std::size_t>(si) * 2);
+                std::uint16_t inner_type = type;  // 不污染外层 type（每个子表独立解包）
+                if (inner_type == 9) {
+                    // ExtensionPosFormat1：extensionLookupType + 32 位偏移（相对子表头）
+                    if (rd_u16(data_, sub) != 1) continue;
+                    inner_type = rd_u16(data_, sub + 2);
+                    if (inner_type != 2) continue;
+                    sub += rd_u32(data_, sub + 4);
+                }
+                if (rd_u16(data_, sub) == 1) {
+                    kern_fmt1_.push_back(sub);
+                } else if (rd_u16(data_, sub) == 2) {
+                    KernFmt2 k2;
+                    k2.sub_off = sub;
+                    k2.cov_off = sub + rd_u16(data_, sub + 2);
+                    // PairPosFormat2 头：format coverage vf1 vf2 classDef1 classDef2
+                    //                     class1Count(+12) class2Count(+14)
+                    k2.cd1_off = sub + rd_u16(data_, sub + 8);
+                    k2.cd2_off = sub + rd_u16(data_, sub + 10);
+                    k2.class2_count = rd_u16(data_, sub + 14);
+                    const std::uint16_t vf1 = rd_u16(data_, sub + 4);
+                    const std::uint16_t vf2 = rd_u16(data_, sub + 6);
+                    k2.vf1_len = value_record_size(vf1);
+                    k2.stride = k2.vf1_len + value_record_size(vf2);
+                    kern_fmt2_.push_back(k2);
+                }
+            }
+        }
+    }
+    // ---- 旧式 kern 表（format 0，水平子表）----
+    if (kern_off_ != 0 && kern_fmt1_.empty() && kern_fmt2_.empty()) {
+        const std::uint16_t n_tables = rd_u16(data_, kern_off_ + 2);
+        std::size_t sub = kern_off_ + 4;
+        for (std::uint16_t t = 0; t < n_tables && sub + 6 <= data_.size(); ++t) {
+            const std::uint16_t length = rd_u16(data_, sub);
+            const std::uint16_t coverage = rd_u16(data_, sub + 4);
+            if ((coverage & 0x0001) && rd_u16(data_, sub + 2) == 0) {
+                const std::uint16_t n_pairs = rd_u16(data_, sub + 6);
+                for (std::uint16_t p = 0; p < n_pairs; ++p) {
+                    const std::size_t rec = sub + 14 + static_cast<std::size_t>(p) * 6;
+                    if (rec + 6 > data_.size()) break;
+                    const std::uint32_t key = (static_cast<std::uint32_t>(rd_u16(data_, rec)) << 16) |
+                                              rd_u16(data_, rec + 2);
+                    kern_pairs_[key] = rd_i16(data_, rec + 4);
+                }
+            }
+            sub += length ? length : 6;  // length 为 0 时防死循环
+        }
+    }
+}
+
+float Font::kerning_em(std::uint16_t left, std::uint16_t right) const {
+    if (left == 0 || right == 0) return 0.0f;
+    if (!kern_built_) build_kern_table();
+    // GPOS Format 1：coverage 定位 PairSet，再按 second 字形二分
+    for (std::size_t sub : kern_fmt1_) {
+        const int cov_idx = coverage_index(sub + rd_u16(data_, sub + 2), left);
+        if (cov_idx >= 0) {
+            return static_cast<float>(pairpos_fmt1_value(data_, sub,
+                                                         static_cast<std::uint16_t>(cov_idx),
+                                                         right)) /
+                   units_per_em_;
+        }
+    }
+    // GPOS Format 2：双 class 定位记录
+    for (const KernFmt2& k2 : kern_fmt2_) {
+        if (coverage_index(k2.cov_off, left) < 0) continue;
+        const std::uint16_t c1 = class_of(k2.cd1_off, left);
+        const std::uint16_t c2 = class_of(k2.cd2_off, right);
+        if (c1 >= rd_u16(data_, k2.sub_off + 12) || c2 >= k2.class2_count) continue;
+        const std::uint16_t vf1 = rd_u16(data_, k2.sub_off + 4);
+        if (!(vf1 & 0x0004)) continue;  // valueFormat1 没有 xAdvance
+        const std::size_t rec = k2.sub_off + 16 +
+                                static_cast<std::size_t>(c1) * k2.class2_count * k2.stride +
+                                static_cast<std::size_t>(c2) * k2.stride + value_field_offset(vf1, 2);
+        return static_cast<float>(rd_i16(data_, rec)) / units_per_em_;
+    }
+    // 旧式 kern 表
+    auto it = kern_pairs_.find((static_cast<std::uint32_t>(left) << 16) | right);
+    if (it != kern_pairs_.end()) return static_cast<float>(it->second) / units_per_em_;
+    return 0.0f;
 }
 
 const GlyphOutline* Font::glyph(char32_t codepoint) const {

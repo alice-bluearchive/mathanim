@@ -2936,15 +2936,52 @@ void Text::rebuild() {
         ligated.push_back(lig ? lig : shaped[i]);
         i += consume;
     }
-    const std::vector<char32_t> visual = bidi_reorder_codepoints(ligated);
+    const std::vector<char32_t> bidi_visual = bidi_reorder_codepoints(ligated);
+    std::vector<char32_t> visual = bidi_visual;
+
+    // GSUB 连字（字形层，OpenType 'liga' / 'rlig' 规则）：字体带 GSUB 时在视觉序列上
+    // 尝试最长连字匹配；命中的位置记录字形编号，绘制时绕过 cmap 直接取字形。
+    std::vector<std::uint16_t> raw_gids;
+    if (base && base->has_gsub()) {
+        std::vector<char32_t> merged;
+        merged.reserve(visual.size());
+        for (std::size_t i = 0; i < visual.size();) {
+            std::uint16_t lig = 0;
+            std::size_t j = i + 1;
+            if (base->has_glyph(visual[i])) {
+                std::vector<std::uint16_t> seq{base->glyph_id(visual[i])};
+                while (j < visual.size() && seq.size() < 3 && base->has_glyph(visual[j])) {
+                    seq.push_back(base->glyph_id(visual[j]));
+                    ++j;
+                }
+                if (seq.size() >= 2) lig = base->ligature_gid(seq);
+            }
+            merged.push_back(visual[i]);
+            raw_gids.push_back(lig != 0 ? lig : 0);
+            i = (lig != 0) ? j : i + 1;
+        }
+        visual = std::move(merged);
+    }
 
     float x = 0.0f;
-    for (char32_t cp : visual) {
+    std::uint16_t prev_gid = 0;  // 上一个"主字体"字形（GPOS kern 只在同字体相邻字形间生效）
+    for (std::size_t gi = 0; gi < visual.size(); ++gi) {
+        const std::uint16_t raw =
+            gi < raw_gids.size() ? raw_gids[gi] : static_cast<std::uint16_t>(0);
         // 字形取所选字体族；缺字（例如中文、数字之于 MathItalic）退回主字体/回退字体
-        const GlyphOutline* g = base ? base->glyph(cp) : nullptr;
+        const GlyphOutline* g = nullptr;
+        std::uint16_t gid = 0;
+        if (raw != 0) {
+            g = base ? base->glyph_by_id(raw) : nullptr;
+            gid = raw;
+        } else {
+            g = base ? base->glyph(visual[gi]) : nullptr;
+            if (g) gid = base->glyph_id(visual[gi]);
+        }
         if (!g) {
+            prev_gid = 0;  // 换字体不做 kern
             // 所选字体没有就退到其它字体
-            const GlyphOutline* alt = find_glyph(*fonts_, cp, 0);
+            const GlyphOutline* alt = find_glyph(*fonts_, visual[gi], 0);
             if (!alt) {
                 x += 0.3f * font_size_;
                 continue;
@@ -2958,6 +2995,10 @@ void Text::rebuild() {
             x += alt->advance * font_size_;
             continue;
         }
+        // GPOS 'kern' 字距（负值 = 靠拢）；换行首/换字体后 prev_gid = 0 跳过
+        if (prev_gid != 0 && base) {
+            x += base->kerning_em(prev_gid, gid) * font_size_;
+        }
         ContourGroup group = scale_group({g->contours}, font_size_);
         float min_x = 0, max_x = 0, min_y = 0, max_y = 0;
         group_bounds(group, min_x, max_x, min_y, max_y);
@@ -2965,6 +3006,7 @@ void Text::rebuild() {
         groups_.push_back(translate_group(group, Vec2{x, 0.0f}));
         glyph_slots_.push_back(groups_.size() - 1);
         x += g->advance * font_size_;
+        prev_gid = gid;
     }
     width_ = x;
 

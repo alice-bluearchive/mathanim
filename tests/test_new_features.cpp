@@ -861,6 +861,54 @@ void test_capi_3d() {
     ma_scene_destroy(sc);
 }
 
+// ---------------------------------------------------------------------------
+// GSUB 连字 + GPOS kern（用 Windows 系统字体验证；fontTools 交叉核对过数值。
+// 非 Windows / 无该字体时跳过）
+// ---------------------------------------------------------------------------
+void test_gsub_gpos() {
+    std::printf("[gsub gpos]\n");
+    const std::string font_path = "C:/Windows/Fonts/times.ttf";
+    if (!std::filesystem::exists(font_path)) {
+        std::printf("  skip (no system font)\n");
+        return;
+    }
+    auto font = Font::load(font_path);
+    CHECK(font != nullptr);
+    if (!font) return;
+
+    // GSUB：Times 的 'liga' 里只有阿拉伯文连字（ﷲ = alef + lam + lam + shadda 等，
+    // fontTools: lookup 17 coverage[0]=909, LigatureSet[0] -> ligGlyph 3020）
+    if (font->has_gsub()) {
+        std::vector<std::uint16_t> allah = {909, 909, 991, 992, 1002};
+        CHECK(font->ligature_gid(allah) == 3020);
+        CHECK(font->ligature_gid({909, 991}) == 0);   // 短序列无此连字
+        CHECK(font->ligature_gid({}) == 0);           // 空序列安全
+    }
+
+    // GPOS kern（fontTools: A->V xAdvance = -264，upem = 2048）
+    const float av = font->kerning_em(font->glyph_id(U'A'), font->glyph_id(U'V'));
+    CHECK(std::abs(av + 264.0f / 2048.0f) < 1e-4f);
+    // VA 对称（同样 -264）
+    const float va = font->kerning_em(font->glyph_id(U'V'), font->glyph_id(U'A'));
+    CHECK(std::abs(va + 264.0f / 2048.0f) < 1e-4f);
+    CHECK(std::abs(font->kerning_em(font->glyph_id(U'o'), font->glyph_id(U'o'))) < 1e-6f);
+    CHECK(font->kerning_em(0, font->glyph_id(U'A')) == 0.0f);  // 非法字形安全
+
+    // Text 排版层：kerning 让 AV 变窄（默认 KaTeX 字体没有 GPOS，必须手动给字体）
+    if (font->has_gsub()) {
+        auto fonts = FontSet::make(font, font, nullptr, nullptr);
+        const Text av_text("AV", 1.0f, fonts);
+        const Text a_text("A", 1.0f, fonts);
+        const Text v_text("V", 1.0f, fonts);
+        CHECK(av_text.width() < a_text.width() + v_text.width() - 0.05f);
+        // To 同样受 kern 影响（To = -0.0698 em）
+        const Text to_text("To", 1.0f, fonts);
+        const Text t_text("T", 1.0f, fonts);
+        const Text o_text("o", 1.0f, fonts);
+        CHECK(to_text.width() < t_text.width() + o_text.width() - 0.02f);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -875,5 +923,6 @@ int main() {
     test_text_shaping();
     test_capi_ext();
     test_capi_3d();
+    test_gsub_gpos();
     return mathanim_test::summary("test_new_features");
 }
