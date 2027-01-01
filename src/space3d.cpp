@@ -436,6 +436,7 @@ void Surface3D::rebuild() {
 void Surface3D::collect_primitives_3d(std::vector<Primitive3D>& out) const {
     if (opacity_ <= 0.001f) return;
     out.reserve(out.size() + order_.size());
+    const std::size_t cols = static_cast<std::size_t>(nu_ + 1);
     for (std::size_t id : order_) {
         if (id >= faces_.size() || id >= face_depths_.size()) continue;
         const PathMobject& face = *faces_[id];
@@ -450,6 +451,15 @@ void Surface3D::collect_primitives_3d(std::vector<Primitive3D>& out) const {
             p.fill = true;
             p.color = scaled_alpha(face.color(), op);
             p.contours.push_back(p.points);
+            // 逐顶点深度（与面四点 p0..p3 一一对应），z-buffer 用
+            const std::size_t j = id / static_cast<std::size_t>(nu_);
+            const std::size_t i = id % static_cast<std::size_t>(nu_);
+            p.vertex_depths = {
+                view_.depth(verts_[j * cols + i]),          // a = (i, j)
+                view_.depth(verts_[j * cols + i + 1]),      // b = (i+1, j)
+                view_.depth(verts_[(j + 1) * cols + i + 1]),  // c = (i+1, j+1)
+                view_.depth(verts_[(j + 1) * cols + i]),      // d = (i, j+1)
+            };
         }
         if (face.stroke_width() > 0.0f) {
             p.stroke_width = face.stroke_width();
@@ -664,8 +674,9 @@ void Polyhedron3D::rebuild() {
         }
         centroid = centroid / static_cast<float>(m);
 
-        // 自动定向：面法向必须朝向几何中心的外侧（凸体假设）
-        if (normal.dot(centroid - center0) < 0.0f) normal = normal * -1.0f;
+        // 自动定向：面法向必须朝向几何中心的外侧（凸体假设）；
+        // 任意（非凸）网格可关掉，让面的朝向完全遵循输入顶点顺序
+        if (auto_orient_ && normal.dot(centroid - center0) < 0.0f) normal = normal * -1.0f;
         const float n_len = normal.length();
         const Vec3 to_eye = eye - centroid;
         if (n_len <= 1e-12f || normal.dot(to_eye) <= 0.0f) {
@@ -740,6 +751,20 @@ void Polyhedron3D::collect_primitives_3d(std::vector<Primitive3D>& out) const {
             p.fill = true;
             p.color = scaled_alpha(face.color(), op);
             p.contours.push_back(p.points);
+            // 逐顶点深度（面顶点顺序即轮廓顶点顺序）
+            if (id < face_ids_.size()) {
+                const std::vector<int>& ids = face_ids_[id];
+                if (ids.size() == face.points().size()) {
+                    p.vertex_depths.reserve(ids.size());
+                    for (int v : ids) {
+                        if (v < 0 || static_cast<std::size_t>(v) >= verts_.size()) {
+                            p.vertex_depths.clear();
+                            break;
+                        }
+                        p.vertex_depths.push_back(view_.depth(verts_[static_cast<std::size_t>(v)]));
+                    }
+                }
+            }
         }
         if (face.stroke_width() > 0.0f) {
             p.stroke_width = face.stroke_width();
@@ -774,6 +799,12 @@ Polyhedron3D& Polyhedron3D::set_edges(float width, const Color& color) {
     return *this;
 }
 
+Polyhedron3D& Polyhedron3D::set_auto_orient(bool enabled) {
+    auto_orient_ = enabled;
+    rebuild();
+    return *this;
+}
+
 Mobject& Polyhedron3D::set_color(const Color& c) {
     color_ = c;
     rebuild();
@@ -803,6 +834,7 @@ void Polyhedron3D::copy_state_from(const Mobject& other) {
     face_ids_ = p->face_ids_;
     view_ = p->view_;
     edge_width_ = p->edge_width_;
+    auto_orient_ = p->auto_orient_;
     edge_color_ = p->edge_color_;
     shading_ = p->shading_;
     light_ = p->light_;

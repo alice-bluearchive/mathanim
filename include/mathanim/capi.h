@@ -146,6 +146,9 @@ MATHANIM_API int ma_scene_add_sphere(MaScene* scene, float cx, float cy, float c
 MATHANIM_API int ma_scene_play_orbit(MaScene* scene, const int* object_ids, int object_count,
                                      float to_yaw_deg, float to_pitch_deg, double duration);
 
+/// 3D 逐像素深度缓冲开关（相交几何 / 透明面的精确遮挡）
+MATHANIM_API int ma_scene_set_depth_buffer(MaScene* scene, int on);
+
 // ---- 音频 ----
 MATHANIM_API int ma_scene_add_sine_wave(MaScene* scene, double freq, double start_time,
                                         double duration, double volume);

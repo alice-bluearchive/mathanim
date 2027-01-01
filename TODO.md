@@ -251,7 +251,7 @@
 
 **未完成 / 残留**
 
-* **Python 绑定新增接口**：✅ 2026-12-31 已补 `image/svg/stream_lines/add_viewport/clear_viewports` 与 C ABI 对应函数，`test_new_features` 421 checks、ctest 6/6；同日补齐 3D 接口（set_view3d/axes3d/space_curve/surface3d/polyhedron3d/sphere/arrow3d/label3d/orbit）与标注对象 Angle/RightAngle/BraceText。
+* **Python 绑定新增接口**：✅ 2026-12-31 已补 `image/svg/stream_lines/add_viewport/clear_viewports` 与 C ABI 对应函数，`test_new_features` 421 checks、ctest 6/6；同日补齐 3D 接口（set_view3d/axes3d/space_curve/surface3d/polyhedron3d/sphere/arrow3d/label3d/orbit）与标注对象 Angle/RightAngle/BraceText；同日完成 3D 逐像素深度缓冲（`Scene::set_depth_buffer` + `Canvas::fill_contours_depth`）与 `Polyhedron3D::set_auto_orient` 非凸网格支持，`test_new_features` 增至 455 checks、ctest 6/6。
 
 * **P3-2 OpenGL / Skia 后端**：已抽 `ICanvas` 接口（`include/mathanim/icanvas.hpp`，2026-12-27）；仍缺 `MATHANIM_RENDER_BACKEND=software|skia|gl` 选项与真实 GL/Skia 后端实现（独立 TU 编译 + 三后端视觉一致性对比）。
 * **P2-2 的 GSUB / GPOS / OpenType MATH 表**：✅ GSUB（'liga'/'rlig' 连字，含 Extension type 7）与 GPOS（'kern' PairPos Format 1/2，含 Extension type 9 + 旧式 kern 表兜底）已实现（2027-01-01），用 Windows 系统字体验证（Times AV = -264/2048 与 fontTools 一致）；OpenType MATH 表仍未做（自带 KaTeX 字体子集不含这些表）。

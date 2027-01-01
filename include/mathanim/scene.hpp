@@ -129,6 +129,12 @@ public:
     Scene& set_fog(float near_depth, float far_depth, float strength = 1.0f);
     Scene& clear_fog();
 
+    // ---- 3D 逐像素深度缓冲 ----
+    /// 开启后 3D 填充图元走逐像素 z-test：透明面 / 相交几何的遮挡关系逐像素精确，
+    /// 不再依赖画家算法的面级排序。半透明面只测试不写深度（面间叠加顺序不变）。
+    Scene& set_depth_buffer(bool on);
+    bool depth_buffer() const { return renderer_.depth_buffer(); }
+
     // ---- 顺序播放（链式调用）----
     /// 顺序播放一个动画
     template <typename A, typename = std::enable_if_t<

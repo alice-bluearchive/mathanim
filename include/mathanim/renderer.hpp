@@ -41,11 +41,17 @@ public:
     float fog_far() const { return fog_far_; }
     float fog_strength() const { return fog_strength_; }
 
+    /// 逐像素深度缓冲（3D z-buffer）：开启后带顶点深度的填充图元走深度测试，
+    /// 透明面与相交几何的遮挡关系逐像素精确；关闭时保持画家算法（默认）。
+    void set_depth_buffer(bool on) { depth_buffer_ = on; }
+    bool depth_buffer() const { return depth_buffer_; }
+
 private:
     Color background_{BLACK};
     float fog_near_{0.0f};
     float fog_far_{1.0f};
     float fog_strength_{0.0f};
+    bool depth_buffer_{false};
 };
 
 }  // namespace mathanim

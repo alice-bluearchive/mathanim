@@ -139,7 +139,7 @@
 | P2-2 剩余 | TrueType `GSUB`/`GPOS`/OpenType `MATH` 表解析（自带 KaTeX 子集不含这些表，需要完整数学字体） |
 | Python 3D 接口 | 当前 Python 绑定覆盖 2D 对象/动画/音频/图像/SVG/流线/分屏视口；3D 对象未暴露 |
 | 实机验证 | SDL2 窗口预览、macOS 构建与 dmg 按用户要求暂缓 |
-| 其他可选 | 任意三角网格、精确深度缓冲、Web 播放器、MSI 代码签名 |
+| 其他可选 | ~~任意三角网格、精确深度缓冲~~ ✅ 2027-01-01（`Polyhedron3D::set_auto_orient(false)` 非凸网格 + `Scene::set_depth_buffer` 逐像素 z-buffer）；Web 播放器、MSI 代码签名仍待做 |
 
 ---
 

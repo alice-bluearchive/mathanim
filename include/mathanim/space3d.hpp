@@ -59,6 +59,10 @@ struct MATHANIM_API Primitive3D {
     std::vector<Vec2> points;   ///< 描边折线（世界坐标）
     float stroke_width{0.0f};   ///< 0 = 不描边
     Color stroke_color{WHITE};  ///< 描边色（已乘对象不透明度）
+
+    /// 逐顶点相机深度（与 contours[0] 的顶点一一对应；越大越远）。
+    /// 3D 对象总是填好这份深度，Renderer 开启逐像素深度缓冲时用它做 z-test。
+    std::vector<float> vertex_depths;
 };
 
 /// 能绑定 3D 视角的对象接口（Axes3D / SpaceCurve / Surface3D / Polyhedron3D / Arrow3D / Label3D）
@@ -230,6 +234,9 @@ public:
     Polyhedron3D& set_light(const Vec3& toward_light);
     Polyhedron3D& set_ambient(float ambient);
     Polyhedron3D& set_edges(float width, const Color& color);
+    /// 法向自动定向开关（默认 true = 面法向翻转朝"质心外侧"，适合凸多面体）。
+    /// 任意（非凸）网格建议关掉，让面的朝向完全遵循输入顶点顺序。
+    Polyhedron3D& set_auto_orient(bool enabled);
     Mobject& set_color(const Color& c) override;
 
     std::size_t face_count() const { return faces_.size(); }
@@ -260,6 +267,7 @@ private:
     std::vector<std::shared_ptr<PathMobject>> faces_;
     std::vector<std::size_t> order_;
     std::vector<float> face_depths_;  ///< 各面相机深度（与 faces_ 同下标）
+    bool auto_orient_{true};
 };
 
 /// 空间箭头：start → end 的 3D 直线 + 四翼箭头头部（投影成 2D 描边）

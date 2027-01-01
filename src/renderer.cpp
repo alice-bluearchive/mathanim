@@ -46,7 +46,16 @@ void Renderer::render(const std::vector<MobjectPtr>& objects, ICanvas& canvas) c
                     width *= 1.0f + (0.45f - 1.0f) * t;
                 }
             }
-            if (p.fill && !p.contours.empty()) canvas.fill_contours(p.contours, fill);
+            if (p.fill && !p.contours.empty()) {
+                if (depth_buffer_ && p.vertex_depths.size() >= p.contours[0].size()) {
+                    // 逐像素深度测试：不透明面写深度，半透明面只测试不写
+                    // （半透明面之间的前后关系仍由画家排序保证）
+                    canvas.fill_contours_depth(p.contours, p.vertex_depths, fill,
+                                               p.color.a >= 0.999f);
+                } else {
+                    canvas.fill_contours(p.contours, fill);
+                }
+            }
             if (width > 0.0f && p.points.size() >= 2) {
                 canvas.stroke_path(p.points, width, stroke, false);
             }

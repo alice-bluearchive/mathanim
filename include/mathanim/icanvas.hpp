@@ -35,6 +35,18 @@ public:
     virtual void stroke_path(const std::vector<Vec2>& pts, float width, const Color& color,
                              bool closed = false) = 0;
 
+    /// 带逐像素深度测试的填充（3D z-buffer）。
+    /// depths 与 contours[0] 的顶点一一对应（相机空间深度，越大越远），按扇形三角化、
+    /// 屏幕空间线性插值；write_depth = false 时只测试不写入（半透明面）。
+    /// 默认实现退化为 fill_contours（不支持深度的后端忽略深度信息）。
+    virtual void fill_contours_depth(const ContourGroup& contours,
+                                     const std::vector<float>& depths, const Color& color,
+                                     bool write_depth) {
+        (void)depths;
+        (void)write_depth;
+        fill_contours(contours, color);
+    }
+
     /// 画一个对象（含子对象）
     virtual void draw_mobject(const Mobject& m) = 0;
 

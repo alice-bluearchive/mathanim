@@ -211,6 +211,12 @@ Scene& Scene::clear_fog() {
     return *this;
 }
 
+Scene& Scene::set_depth_buffer(bool on) {
+    renderer_.set_depth_buffer(on);
+    canvas_.enable_depth_buffer(on);  // 深度缓冲在 clear() 时重置
+    return *this;
+}
+
 Scene& Scene::set_camera(const Vec2& center, float world_width) {
     if (!camera_) return *this;
     camera_->move_to(center);

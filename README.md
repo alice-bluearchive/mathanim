@@ -1272,7 +1272,7 @@ ctest --test-dir build --output-on-failure
   `CountInFrom`（ValueTracker / DecimalNumber）、`UpdateFromAlphaFunc`、`AlwaysRedraw` 常驻 updater、`Restore`、`FocusOn`；
   **场景子类**：`MovingCameraScene`、`ZoomedScene` 放大框（窗口外像素不变、边框、取景相机动画与乱序确定性、
   窗口越界裁剪）。
-* `tests/test_new_features.cpp`：本轮新增能力 **443 条断言**：三次 Bézier（分割/子段/展平/圆面积/VMobject 形变）、PNG 解码往返与透明通道、`ImageMobject`/`SVGMobject`、`StreamLines`（旋转场同心圆、静态场、零场）、音频波形/混音/WAV、分屏视口（隔离/独立相机/越界）、GIF/APNG/透明 PNG/resume 帧序列、LaTeX 扩展（brace/substack/xarrow/编号/tag/nonumber）、文字 shaping（RTL/阿拉伯连接形/连字）。
+* `tests/test_new_features.cpp`：本轮新增能力 **455 条断言**：三次 Bézier（分割/子段/展平/圆面积/VMobject 形变）、PNG 解码往返与透明通道、`ImageMobject`/`SVGMobject`、`StreamLines`（旋转场同心圆、静态场、零场）、音频波形/混音/WAV、分屏视口（隔离/独立相机/越界）、GIF/APNG/透明 PNG/resume 帧序列、LaTeX 扩展（brace/substack/xarrow/编号/tag/nonumber）、文字 shaping（RTL/阿拉伯连接形/连字）。
 * `tests/ttf_crosscheck.cpp`：本库的 TrueType 解析器与 **fontTools**（业界参考实现）
   逐码位交叉校验 `advance` 与轮廓数——673 个码位 0 不符。
 
@@ -1396,5 +1396,7 @@ PNG 编码器也做过独立校验：用 Python 的 `zlib` 解码本库输出的
   当前自带 KaTeX 字体子集不含这些表，需换完整数学字体（如 Latin Modern Math / STIX Two Math）验证。
 * **实机验证**：在装有 SDL2 的机器验证 `render_preview()` 窗口交互；在 macOS / GitHub Actions 上验证 dmg 打包、
   字体搜索与 Homebrew formula。
-* **3D 进阶**：任意三角网格（非参数曲面）、锁定 3D 轴的组合镜头、逐像素深度缓冲（透明面与复杂相交的精确排序）。
+* ~~**3D 进阶**~~：任意三角网格（`Polyhedron3D` 顶点表+面表 + `set_auto_orient(false)` 支持非凸）与
+  逐像素深度缓冲 ✅（2027-01-01：`Scene::set_depth_buffer(true)`，`Canvas::fill_contours_depth`
+  三角光栅化 + 屏幕空间深度插值，半透明面只测试不写深度）；锁定 3D 轴的组合镜头、球面相机仍待做。
 * **交互与生态**：Python 绑定补齐 3D / 视口 / 音频 API；Web 播放器导出。

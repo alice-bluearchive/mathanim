@@ -43,6 +43,14 @@ public:
     void stroke_path(const std::vector<Vec2>& pts, float width, const Color& color,
                      bool closed = false) override;
 
+    /// 开启 / 关闭逐像素深度缓冲（3D z-buffer；clear() 时重置为无穷远）
+    void enable_depth_buffer(bool on);
+    bool depth_buffer_enabled() const { return depth_enabled_; }
+
+    /// 带逐像素深度测试的填充（重写 ICanvas 默认实现；见 icanvas.hpp）
+    void fill_contours_depth(const ContourGroup& contours, const std::vector<float>& depths,
+                             const Color& color, bool write_depth) override;
+
     /// 画一个对象（含子对象）
     void draw_mobject(const Mobject& m) override;
 
@@ -78,6 +86,8 @@ private:
     int height_{720};
     std::vector<std::uint8_t> pixels_;   // RGBA
     std::vector<float> coverage_;        // 覆盖率缓冲（复用）
+    bool depth_enabled_{false};
+    std::vector<float> zbuf_;            // 逐像素深度（相机空间深度，越大越远；越大越远）
 
     // 视口
     Vec2 center_{0.0f, 0.0f};

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "mathanim/png.hpp"
 #include "mathanim/image.hpp"
@@ -31,6 +32,119 @@ void Canvas::clear(const Color& background) {
         pixels_[i + 1] = g;
         pixels_[i + 2] = b;
         pixels_[i + 3] = a;
+    }
+    if (depth_enabled_) {
+        zbuf_.assign(static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_),
+                     std::numeric_limits<float>::max());
+    } else {
+        zbuf_.clear();
+    }
+}
+
+void Canvas::enable_depth_buffer(bool on) {
+    depth_enabled_ = on;
+    if (on) {
+        zbuf_.assign(static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_),
+                     std::numeric_limits<float>::max());
+    } else {
+        zbuf_.clear();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 逐像素深度缓冲填充（3D z-buffer）
+// ---------------------------------------------------------------------------
+
+/// 单个三角形的光栅化 + 深度插值 + 深度测试（小深度 = 更近 = 通过测试）
+static void raster_triangle_z(std::vector<float>& zbuf, std::vector<std::uint8_t>& pixels,
+                              int w, int h, Vec2 a, Vec2 b, Vec2 c, float da, float db,
+                              float dc, const Color& color, bool write_depth) {
+    const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (std::abs(area) < 1e-9f) return;  // 退化三角形
+    const float inv_area = 1.0f / area;
+
+    float min_x = std::min(a.x, std::min(b.x, c.x));
+    float max_x = std::max(a.x, std::max(b.x, c.x));
+    float min_y = std::min(a.y, std::min(b.y, c.y));
+    float max_y = std::max(a.y, std::max(b.y, c.y));
+    int x0 = std::max(0, static_cast<int>(std::floor(min_x)));
+    int x1 = std::min(w - 1, static_cast<int>(std::ceil(max_x)));
+    int y0 = std::max(0, static_cast<int>(std::floor(min_y)));
+    int y1 = std::min(h - 1, static_cast<int>(std::ceil(max_y)));
+    if (x0 > x1 || y0 > y1) return;
+
+    constexpr float kEps = -1e-4f;  // 边界上（共享边/顶点）的像素允许通过
+    const float sa = color.a;
+    const bool opaque = sa >= 0.999f;
+    const auto sr = static_cast<float>(color.r * 255.0f);
+    const auto sg = static_cast<float>(color.g * 255.0f);
+    const auto sb = static_cast<float>(color.b * 255.0f);
+
+    for (int y = y0; y <= y1; ++y) {
+        const float py = static_cast<float>(y) + 0.5f;
+        for (int x = x0; x <= x1; ++x) {
+            const float px = static_cast<float>(x) + 0.5f;
+            // 重心坐标（edge function，面积归一）：
+            // 内点的 cross(b-p, c-p) 与 cross(b-a, c-a) 同号，所以除法后天然 > 0，
+            // winding 方向（含像素坐标 y 向下的翻转）不需要额外处理
+            const float e_a = (b.x - px) * (c.y - py) - (b.y - py) * (c.x - px);
+            const float e_b = (c.x - px) * (a.y - py) - (c.y - py) * (a.x - px);
+            const float e_c = (a.x - px) * (b.y - py) - (a.y - py) * (b.x - px);
+            const float w_a = e_a * inv_area;
+            const float w_b = e_b * inv_area;
+            const float w_c = e_c * inv_area;
+            if (w_a < kEps || w_b < kEps || w_c < kEps) continue;
+
+            const float depth = w_a * da + w_b * db + w_c * dc;
+            const std::size_t zi = static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + x;
+            if (depth >= zbuf[zi]) continue;  // 在已画像素的后面：被深度测试剔除
+
+            const std::size_t idx = zi * 4;
+            if (opaque || sa <= 0.0f) {
+                // 不透明：直接覆盖
+                pixels[idx + 0] = static_cast<std::uint8_t>(std::clamp(sr, 0.0f, 255.0f));
+                pixels[idx + 1] = static_cast<std::uint8_t>(std::clamp(sg, 0.0f, 255.0f));
+                pixels[idx + 2] = static_cast<std::uint8_t>(std::clamp(sb, 0.0f, 255.0f));
+                pixels[idx + 3] = 255;
+            } else {
+                // 半透明：alpha over 合成，不写深度（后面的半透明层仍可叠加）
+                const float da_px = static_cast<float>(pixels[idx + 3]) / 255.0f;
+                const float out_a = sa + da_px * (1.0f - sa);
+                const float src_w = sa / out_a;
+                const float dst_w = da_px * (1.0f - sa) / out_a;
+                const float dr = static_cast<float>(pixels[idx + 0]);
+                const float dg = static_cast<float>(pixels[idx + 1]);
+                const float db_px = static_cast<float>(pixels[idx + 2]);
+                pixels[idx + 0] = static_cast<std::uint8_t>(
+                    std::clamp(sr * src_w + dr * dst_w, 0.0f, 255.0f));
+                pixels[idx + 1] = static_cast<std::uint8_t>(
+                    std::clamp(sg * src_w + dg * dst_w, 0.0f, 255.0f));
+                pixels[idx + 2] = static_cast<std::uint8_t>(
+                    std::clamp(sb * src_w + db_px * dst_w, 0.0f, 255.0f));
+                pixels[idx + 3] = static_cast<std::uint8_t>(
+                    std::clamp(out_a * 255.0f, 0.0f, 255.0f));
+            }
+            if (write_depth) zbuf[zi] = depth;
+        }
+    }
+}
+
+void Canvas::fill_contours_depth(const ContourGroup& contours, const std::vector<float>& depths,
+                                 const Color& color, bool write_depth) {
+    if (!depth_enabled_ || contours.empty() || contours[0].size() < 3 ||
+        depths.size() < contours[0].size()) {
+        fill_contours(contours, color);  // 不支持深度 / 数据不齐时退化为普通填充
+        return;
+    }
+    // 顶点换算到像素坐标
+    std::vector<Vec2> px;
+    px.reserve(contours[0].size());
+    for (const Vec2& q : contours[0]) px.push_back(world_to_pixel(q));
+    // 扇形三角化（凸多边形 / 参数曲面四边形面都适用）
+    const std::size_t n = px.size();
+    for (std::size_t k = 1; k + 1 < n; ++k) {
+        raster_triangle_z(zbuf_, pixels_, width_, height_, px[0], px[k], px[k + 1], depths[0],
+                          depths[k], depths[k + 1], color, write_depth);
     }
 }
 

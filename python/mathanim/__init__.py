@@ -349,6 +349,7 @@ _ma_scene_play_orbit = _sig(
     _c_int,
     [_c_void_p, _int_p, _c_int, _c_float, _c_float, _c_double],
 )
+_ma_scene_set_depth_buffer = _sig("ma_scene_set_depth_buffer", _c_int, [_c_void_p, _c_int])
 
 _ma_scene_wait = _sig("ma_scene_wait", None, [_c_void_p, _c_double])
 _ma_scene_duration = _sig("ma_scene_duration", _c_double, [_c_void_p])
@@ -838,6 +839,12 @@ class Scene:
                                    float(center[2]), float(radius), ctypes.byref(v),
                                    r, g, b, a, int(nu), int(nv), float(edge_width))
         return Mobject(self, self._check_id(oid, "sphere"))
+
+    def set_depth_buffer(self, on: bool = True) -> "Scene":
+        """开启 / 关闭 3D 逐像素深度缓冲（相交几何、透明面的精确遮挡）。"""
+        if not _ma_scene_set_depth_buffer(self._ptr, 1 if on else 0):
+            raise RuntimeError(_error_message())
+        return self
 
     def orbit(self, objects, to_yaw: float, to_pitch: float, duration: float = 1.0) -> "Scene":
         """环绕视角动画：把列出的 3D 对象一起从当前角度转到 (to_yaw, to_pitch)。"""

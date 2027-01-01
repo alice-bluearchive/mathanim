@@ -956,6 +956,107 @@ void test_angle_objects() {
     CHECK(scene.render_frame(kTmp + "/angle_objects.png", 0.0));
 }
 
+// ---------------------------------------------------------------------------
+// 3D 逐像素深度缓冲（z-buffer）：相交几何 / 透明面的精确遮挡
+// ---------------------------------------------------------------------------
+void test_depth_buffer() {
+    std::printf("[depth buffer]\n");
+    // Canvas 级：三个覆盖不同区域的三角形按"近→远"的顺序画（故意打乱画家顺序），
+    // 开启深度缓冲后，后画的远三角形不能盖住先画的近三角形
+    {
+        Canvas cv(64, 64);
+        cv.set_viewport(Vec2{0.0f, 0.0f}, 8.0f);
+        cv.enable_depth_buffer(true);
+        cv.clear(Color{0, 0, 0, 1});
+        const Color blue{0, 0, 1, 1}, green{0, 1, 0, 1}, red{1, 0, 0, 1};
+        const std::vector<Vec2> left{Vec2{-4, -4}, Vec2{0, -4}, Vec2{0, 4}, Vec2{-4, 4}};
+        const std::vector<Vec2> right{Vec2{0, -4}, Vec2{4, -4}, Vec2{4, 4}, Vec2{0, 4}};
+        const std::vector<Vec2> all{Vec2{-4, -4}, Vec2{4, -4}, Vec2{4, 4}, Vec2{-4, 4}};
+        // 绘制顺序：近蓝（左）→ 中绿（右）→ 远红（全画布，最后画）
+        cv.fill_contours_depth({left}, {1, 1, 1, 1}, blue, true);
+        cv.fill_contours_depth({right}, {2, 2, 2, 2}, green, true);
+        cv.fill_contours_depth({all}, {3, 3, 3, 3}, red, true);
+        const auto& px = cv.pixels();
+        auto at = [&](int x, int y) {
+            const std::size_t i = (static_cast<std::size_t>(y) * 64 + x) * 4;
+            return std::make_tuple(px[i], px[i + 1], px[i + 2]);
+        };
+        const auto bl = at(16, 32);  // 左半：应仍是蓝（红被深度测试剔除）
+        CHECK(std::get<2>(bl) > 200 && std::get<0>(bl) < 60);
+        const auto gr = at(48, 32);  // 右半：应仍是绿
+        CHECK(std::get<1>(gr) > 200 && std::get<0>(gr) < 60);
+        // 关闭深度缓冲：同样的绘制顺序，最后的红色覆盖全部（画家算法语义）
+        cv.enable_depth_buffer(false);
+        cv.clear(Color{0, 0, 0, 1});
+        cv.fill_contours_depth({left}, {1, 1, 1, 1}, blue, true);
+        cv.fill_contours_depth({right}, {2, 2, 2, 2}, green, true);
+        cv.fill_contours_depth({all}, {3, 3, 3, 3}, red, true);
+        const auto rr = at(16, 32);
+        CHECK(std::get<0>(rr) > 200 && std::get<2>(rr) < 60);
+    }
+
+    // 半透明：近处半透明面画在远处不透明面之后 → alpha over 混合；深度测试通过
+    {
+        Canvas cv(32, 32);
+        cv.set_viewport(Vec2{0.0f, 0.0f}, 4.0f);
+        cv.enable_depth_buffer(true);
+        cv.clear(Color{0, 0, 0, 1});
+        const std::vector<Vec2> all{Vec2{-2, -2}, Vec2{2, -2}, Vec2{2, 2}, Vec2{-2, 2}};
+        cv.fill_contours_depth({all}, {5, 5, 5, 5}, Color{0, 1, 0, 1}, true);      // 远绿
+        cv.fill_contours_depth({all}, {2, 2, 2, 2}, Color{0, 0, 1, 0.5f}, false);  // 近蓝半透明（不写深度）
+        const auto& px = cv.pixels();
+        const std::size_t i = (16 * 32 + 16) * 4;
+        // 混合 = 0.5 蓝 + 0.5 绿
+        CHECK(px[i + 2] > 90 && px[i + 1] > 60 && px[i] < 60);
+    }
+
+    // Scene 级：半透明曲面 + 穿过它的立方体，开深度缓冲渲染 + 图元带顶点深度
+    ensure_tmp();
+    Scene scene(160, 90, 30);
+    scene.set_background(Color{0.04f, 0.04f, 0.07f, 1.0f});
+    scene.set_depth_buffer(true);
+    CHECK(scene.depth_buffer());
+    View3D view;
+    view.yaw_deg = 45.0f;
+    view.pitch_deg = 25.0f;
+    view.distance = 9.0f;
+    view.viewport = Vec2{10.0f, 6.0f};
+    auto surf = std::make_shared<Surface3D>(
+        [](double u, double v) {
+            return Vec3{static_cast<float>(u), static_cast<float>(v),
+                        static_cast<float>(0.4 * (u * u - v * v))};
+        },
+        -2.0, 2.0, 10, -2.0, 2.0, 10, view, Color{0.25f, 0.5f, 0.9f, 1.0f}, 0.0f,
+        Color{1, 1, 1, 0.35f}, SurfaceFillMode::Translucent);
+    surf->set_fill_alpha(0.5f);
+    auto cube = make_cube(Vec3{0.35f, 0.0f, 0.15f}, 1.4f, view, RED);
+    scene.add(surf, cube);
+    scene.play(Orbit({surf, cube}, 110.0f, 35.0f, 0.5));
+    CHECK(scene.render_frame(kTmp + "/depth_buffer.png", 0.5));
+
+    std::vector<Primitive3D> batch;
+    surf->collect_primitives_3d(batch);
+    CHECK(!batch.empty());
+    CHECK(batch[0].vertex_depths.size() == 4);
+    std::vector<Primitive3D> pb;
+    cube->collect_primitives_3d(pb);
+    CHECK(!pb.empty());
+    CHECK(pb[0].vertex_depths.size() == pb[0].contours[0].size());
+
+    // 非凸网格：auto_orient 关掉后按输入朝向渲染（不因"凸体质心"判定整面消失）
+    auto mesh = std::make_shared<Polyhedron3D>(
+        std::vector<Vec3>{Vec3{-1, -1, 0}, Vec3{1, -1, 0}, Vec3{1, 1, 0},
+                          Vec3{0.4f, 0.4f, 0}, Vec3{0.4f, 0.4f, 1.2f}, Vec3{1, 1, 1.2f},
+                          Vec3{-1, 1, 1.2f}, Vec3{-1, -1, 1.2f}},
+        std::vector<std::vector<int>>{{0, 1, 2, 3}, {0, 3, 2, 6, 7}, {1, 2, 5, 4, 3},
+                                      {4, 5, 6, 3}, {7, 6, 5, 4}, {0, 7, 4, 1}},
+        view, BLUE, 0.012f);
+    mesh->set_auto_orient(false);
+    CHECK(mesh->visible_face_count() > 0);
+    scene.add(mesh);
+    CHECK(scene.render_frame(kTmp + "/depth_mesh.png", 0.0));
+}
+
 }  // namespace
 
 int main() {
@@ -972,5 +1073,6 @@ int main() {
     test_capi_3d();
     test_gsub_gpos();
     test_angle_objects();
+    test_depth_buffer();
     return mathanim_test::summary("test_new_features");
 }

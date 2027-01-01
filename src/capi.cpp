@@ -606,6 +606,16 @@ int ma_scene_play_orbit(MaScene* scene, const int* object_ids, int object_count,
     return 1;
 }
 
+int ma_scene_set_depth_buffer(MaScene* scene, int on) {
+    if (!scene) {
+        set_error("invalid scene");
+        return -1;
+    }
+    scene->scene.set_depth_buffer(on != 0);
+    clear_error();
+    return 1;
+}
+
 int ma_scene_render(MaScene* scene, const char* path) {
     if (!scene || !path || !*path) {
         set_error("invalid render arguments");
