@@ -69,6 +69,15 @@ public:
     // ---- 变换属性（builder 风格，返回 *this 便于链式调用）----
     Mobject& shift(const Vec2& delta);
     Mobject& move_to(const Vec2& p);
+    /// 只改 x / y 坐标，另一轴保持不动
+    Mobject& set_x(float x) {
+        position_.x = x;
+        return *this;
+    }
+    Mobject& set_y(float y) {
+        position_.y = y;
+        return *this;
+    }
     Mobject& scale_by(float factor);
     Mobject& scale_to(float factor);
     Mobject& rotate(float radians);
@@ -118,6 +127,30 @@ public:
     virtual std::vector<ContourGroup> fill_groups() const;
     /// 世界坐标下的路径点（已应用位移/缩放/旋转）
     std::vector<Vec2> world_points() const;
+
+    // ---- 查询：关键点 / 路径点 / 尺寸（Manim get_* / point_from_proportion）----
+    /// 世界坐标包围盒（同 world_bounds；没有几何点时 lo = hi = position() 并返回 false）
+    bool get_bounding_box(Vec2& lo, Vec2& hi) const { return world_bounds(lo, hi); }
+    /// 几何中心（世界包围盒中心；无几何点时返回 position()）
+    Vec2 get_center() const;
+    /// 世界坐标宽度 / 高度
+    float get_width() const;
+    float get_height() const;
+    /// 包围盒四条边的中点（get_left/get_right/get_top/get_bottom，对应 LEFT/RIGHT/UP/DOWN）
+    Vec2 get_left() const;
+    Vec2 get_right() const;
+    Vec2 get_top() const;
+    Vec2 get_bottom() const;
+    /// 包围盒角点：direction 各分量 >0 取右侧/上侧，<0 取左侧/下侧，0 取中线
+    /// （如 `get_corner(UP + RIGHT)` 为右上角，`get_corner(LEFT)` 同 get_left）
+    Vec2 get_corner(const Vec2& direction) const;
+    /// 主路径起点 / 终点（世界坐标；没有路径点时返回 get_center()）
+    Vec2 get_start() const;
+    Vec2 get_end() const;
+    /// 主路径上按累计弧长比例取点：alpha ∈ [0,1]，0 为起点、1 为终点（中途按等弧长）
+    Vec2 point_from_proportion(float alpha) const;
+    /// 主路径点的世界坐标（= world_points，Manim get_points 的对应）
+    std::vector<Vec2> get_points() const { return world_points(); }
 
     /// 子对象（Group / Axes 这类组合体）
     const std::vector<MobjectPtr>& children() const { return children_; }
@@ -222,6 +255,34 @@ public:
         if (*this) (*this)->set_alignment(align);
         return *this;
     }
+    MobjectHandle set_x(float x) const {
+        if (*this) (*this)->set_x(x);
+        return *this;
+    }
+    MobjectHandle set_y(float y) const {
+        if (*this) (*this)->set_y(y);
+        return *this;
+    }
+
+    // ---- 查询（空句柄返回零值 / 空向量，便于链式写法）----
+    Vec2 get_center() const { return *this ? (*this)->get_center() : Vec2{}; }
+    Vec2 get_left() const { return *this ? (*this)->get_left() : Vec2{}; }
+    Vec2 get_right() const { return *this ? (*this)->get_right() : Vec2{}; }
+    Vec2 get_top() const { return *this ? (*this)->get_top() : Vec2{}; }
+    Vec2 get_bottom() const { return *this ? (*this)->get_bottom() : Vec2{}; }
+    Vec2 get_corner(const Vec2& direction) const {
+        return *this ? (*this)->get_corner(direction) : Vec2{};
+    }
+    Vec2 get_start() const { return *this ? (*this)->get_start() : Vec2{}; }
+    Vec2 get_end() const { return *this ? (*this)->get_end() : Vec2{}; }
+    Vec2 point_from_proportion(float alpha) const {
+        return *this ? (*this)->point_from_proportion(alpha) : Vec2{};
+    }
+    std::vector<Vec2> get_points() const {
+        return *this ? (*this)->get_points() : std::vector<Vec2>{};
+    }
+    float get_width() const { return *this ? (*this)->get_width() : 0.0f; }
+    float get_height() const { return *this ? (*this)->get_height() : 0.0f; }
 };
 
 // ---------------------------------------------------------------------------

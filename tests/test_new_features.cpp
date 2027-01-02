@@ -1057,6 +1057,233 @@ void test_depth_buffer() {
     CHECK(scene.render_frame(kTmp + "/depth_mesh.png", 0.0));
 }
 
+// ---------------------------------------------------------------------------
+// 点查询 API：get_center / get_left.. / get_start.. / point_from_proportion / get_points
+// ---------------------------------------------------------------------------
+void test_point_queries() {
+    std::printf("[point_queries]\n");
+
+    // 圆：包围盒中心、宽高、四边中点、角点
+    auto circle = make_circle(2.0f);
+    CHECK_NEAR(circle.get_center().x, 0.0, 0.02);
+    CHECK_NEAR(circle.get_center().y, 0.0, 0.02);
+    CHECK_NEAR(circle.get_width(), 4.0, 0.05);
+    CHECK_NEAR(circle.get_height(), 4.0, 0.05);
+    CHECK_NEAR(circle.get_left().x, -2.0, 0.05);
+    CHECK_NEAR(circle.get_right().x, 2.0, 0.05);
+    CHECK_NEAR(circle.get_top().y, 2.0, 0.05);
+    CHECK_NEAR(circle.get_bottom().y, -2.0, 0.05);
+    CHECK_NEAR(circle.get_corner(Vec2{1.0f, 1.0f}).x, 2.0, 0.05);
+    CHECK_NEAR(circle.get_corner(Vec2{1.0f, 1.0f}).y, 2.0, 0.05);
+    CHECK_NEAR(circle.get_corner(Vec2{-1.0f, -1.0f}).x, -2.0, 0.05);
+
+    // 平移 / set_x / set_y 后查询跟着走
+    circle.move_to(Vec2{1.0f, -0.5f});
+    CHECK_NEAR(circle.get_center().x, 1.0, 0.02);
+    CHECK_NEAR(circle.get_center().y, -0.5, 0.02);
+    CHECK_NEAR(circle.get_right().x, 3.0, 0.05);
+    CHECK_NEAR(circle.get_bottom().y, -2.5, 0.05);
+    circle.set_x(-1.0f).set_y(2.0f);
+    CHECK_NEAR(circle.get_center().x, -1.0, 0.02);
+    CHECK_NEAR(circle.get_center().y, 2.0, 0.02);
+
+    // 线段：起点/终点、弧长比例取点、get_points
+    auto line = make_line(Vec2{0.0f, 0.0f}, Vec2{3.0f, 4.0f});
+    CHECK_NEAR(line.get_width(), 3.0, 1e-4);
+    CHECK_NEAR(line.get_height(), 4.0, 1e-4);
+    CHECK_NEAR(line.get_start().x, 0.0, 1e-4);
+    CHECK_NEAR(line.get_end().y, 4.0, 1e-4);
+    CHECK_NEAR(line.point_from_proportion(0.5f).x, 1.5, 1e-3);
+    CHECK_NEAR(line.point_from_proportion(0.5f).y, 2.0, 1e-3);
+    CHECK_NEAR(line.point_from_proportion(0.0f).x, 0.0, 1e-4);
+    CHECK_NEAR(line.point_from_proportion(1.0f).y, 4.0, 1e-4);
+    CHECK(line.get_points().size() == line->world_points().size());
+    CHECK(line.get_points().size() >= 2);
+    CHECK(!circle.get_points().empty());
+
+    // 缩放后：包围盒与按比例取点都随变换更新
+    line.scale_by(2.0f);
+    CHECK_NEAR(line.get_width(), 6.0, 1e-4);
+    CHECK_NEAR(line.point_from_proportion(0.25f).x, 1.5, 1e-3);
+    CHECK_NEAR(line.point_from_proportion(0.25f).y, 2.0, 1e-3);
+
+    // 旋转 90°：宽高互换
+    auto seg = make_line(Vec2{0.0f, 0.0f}, Vec2{3.0f, 0.0f});
+    seg.rotate(static_cast<float>(PI / 2.0));
+    CHECK_NEAR(seg.get_width(), 0.0, 1e-3);
+    CHECK_NEAR(seg.get_height(), 3.0, 1e-3);
+    CHECK_NEAR(seg.get_end().y, 3.0, 1e-3);
+
+    // 越界 alpha 被夹住
+    CHECK_NEAR(seg.point_from_proportion(-1.0f).y, 0.0, 1e-3);
+    CHECK_NEAR(seg.point_from_proportion(2.0f).y, 3.0, 1e-3);
+
+    // 文字：包围盒来自字形墨迹，四边关系成立
+    auto text = make_text("Ab", 1.2f);
+    text->move_to(Vec2{1.0f, 1.0f});
+    CHECK(text.get_width() > 0.0f);
+    CHECK(text.get_height() > 0.0f);
+    CHECK(text.get_left().x < text.get_right().x);
+    CHECK(text.get_bottom().y < text.get_top().y);
+    CHECK_NEAR(text.get_center().x, 1.0, 0.05);
+    // 文字 move_to 设的是基线锚点，墨迹包围盒中心在基线上方
+    CHECK(text.get_center().y > 1.0f);
+    CHECK(text.get_bottom().y > 0.9f);
+
+    // 无几何对象（ValueTracker）：退化为位置，宽高为 0
+    ValueTracker tracker(1.0);
+    tracker.move_to(Vec2{0.5f, -0.25f});
+    CHECK_NEAR(tracker.get_center().x, 0.5, 1e-6);
+    CHECK_NEAR(tracker.get_center().y, -0.25, 1e-6);
+    CHECK_NEAR(tracker.get_width(), 0.0, 1e-6);
+    CHECK_NEAR(tracker.point_from_proportion(0.5f).x, 0.5, 1e-6);
+
+    // 组合 Group：包围盒覆盖子对象
+    auto g = std::make_shared<Group>();
+    auto c1 = make_circle(1.0f);
+    auto c2 = make_circle(1.0f);
+    c1.move_to(Vec2{-2.0f, 0.0f});
+    c2.move_to(Vec2{2.0f, 0.0f});
+    g->add(c1);
+    g->add(c2);
+    CHECK_NEAR(g->get_center().x, 0.0, 0.05);
+    CHECK(g->get_width() > 5.8f);
+    CHECK(!circle.get_points().empty());
+}
+
+// ---------------------------------------------------------------------------
+// 平面直角坐标系作图辅助：Axes::plot_*
+// ---------------------------------------------------------------------------
+void test_axes_plotting() {
+    std::printf("[axes plotting]\n");
+    constexpr float kPi = 3.14159265358979323846f;
+
+    // 6 × 4 数学范围映射到 12 × 8 世界单位：unit_x = unit_y = 2，再整体平移
+    Axes axes(-3.0f, 3.0f, -2.0f, 2.0f, 12.0f, 8.0f);
+    axes.move_to(Vec2{0.5f, -0.25f});
+    CHECK_NEAR(axes.unit_x(), 2.0, 1e-6);
+    CHECK_NEAR(axes.unit_y(), 2.0, 1e-6);
+
+    // 点
+    auto pt = axes.plot_point(1.5, -1.0, YELLOW, 0.1f);
+    CHECK(pt && pt->get_center().x == pt->position().x);
+    CHECK_NEAR(pt.get_center().x, axes.point(1.5, -1.0).x, 1e-4);
+    CHECK_NEAR(pt.get_center().y, axes.point(1.5, -1.0).y, 1e-4);
+    CHECK_NEAR(pt->color().r, YELLOW.r, 1e-6);
+
+    // 一组点
+    auto pts = axes.plot_points({Vec2{-1.0f, 0.0f}, Vec2{1.0f, 0.0f}}, CYAN, 0.08f);
+    CHECK_NEAR(pts.get_center().x, axes.point(0.0, 0.0).x, 1e-3);
+    CHECK_NEAR(pts.get_center().y, axes.point(0.0, 0.0).y, 1e-3);
+
+    // 线段与直线
+    auto seg = axes.plot_segment(-2.0, 0.0, 2.0, 2.0, WHITE, 0.05f);
+    CHECK_NEAR(seg.get_start().x, axes.point(-2.0, 0.0).x, 1e-4);
+    CHECK_NEAR(seg.get_end().y, axes.point(2.0, 2.0).y, 1e-4);
+    auto diag = axes.plot_line(0.0, 0.0, 1.0, 1.0, GREEN, 0.04f);
+    CHECK(static_cast<bool>(diag));
+    CHECK_NEAR(diag.get_start().x, axes.point(-2.0, -2.0).x, 1e-3);
+    CHECK_NEAR(diag.get_end().x, axes.point(2.0, 2.0).x, 1e-3);
+    auto vert = axes.plot_line(1.0, -3.0, 1.0, 3.0, GREEN, 0.04f);
+    CHECK(static_cast<bool>(vert));
+    CHECK_NEAR(vert.get_start().y, axes.point(1.0, -2.0).y, 1e-3);
+    CHECK_NEAR(vert.get_end().y, axes.point(1.0, 2.0).y, 1e-3);
+    CHECK(!axes.plot_line(1.0, 1.0, 1.0, 1.0));                  // 退化
+    CHECK(!axes.plot_line(0.0, 10.0, 1.0, 11.0));                // 直线 y = x + 10 不与坐标系相交
+
+    // 向量 / 箭头
+    auto vec = axes.plot_vector(2.0, 1.0, YELLOW, 0.05f);
+    CHECK(static_cast<bool>(vec));
+    CHECK_NEAR(vec.get_start().x, axes.point(0.0, 0.0).x, 1e-4);
+    CHECK(vec.get_width() > 3.5f);                                // 长度 ≈ 2√5 × 2 ≈ 8.9（含头部）
+    const Vec2 tip = axes.point(2.0, 1.0);
+    const Vec2 tail = axes.point(0.0, 0.0);
+    CHECK(tip.x > tail.x && tip.y > tail.y);
+
+    // 圆：等比例轴下是圆，非等比例轴下仍按数学半径映射
+    auto circle = axes.plot_circle(0.0, 0.0, 1.0, BLUE, 0.04f);
+    CHECK_NEAR(circle.get_center().x, axes.point(0.0, 0.0).x, 1e-2);
+    CHECK_NEAR(circle.get_width(), 4.0, 0.05);
+    CHECK_NEAR(circle.get_height(), 4.0, 0.05);
+    CHECK(!circle->filled());
+    auto wheel = axes.plot_circle(1.0, 0.5, 1.0, BLUE, 0.04f, /*filled=*/true);
+    CHECK(wheel->filled());
+    CHECK_NEAR(wheel.get_center().x, axes.point(1.0, 0.5).x, 1e-2);
+    Axes stretched(-3.0f, 3.0f, -2.0f, 2.0f, 12.0f, 4.0f);       // unit_x = 2, unit_y = 1
+    auto oval = stretched.plot_circle(0.0, 0.0, 1.0, BLUE, 0.04f);
+    CHECK_NEAR(oval.get_width(), 4.0, 0.05);
+    CHECK_NEAR(oval.get_height(), 2.0, 0.05);
+
+    // 多边形与矩形区域
+    auto tri = axes.plot_polygon({Vec2{-1.0f, -1.0f}, Vec2{1.0f, -1.0f}, Vec2{0.0f, 1.0f}},
+                                 BLUE, 0.04f, true);
+    CHECK(tri->filled());
+    CHECK_NEAR(tri.get_width(), 4.0, 0.05);
+    CHECK_NEAR(tri.get_height(), 4.0, 0.05);
+    auto rect = axes.plot_rectangle(1.0, 1.0, 0.0, 0.0, Color{1, 0, 0, 1}, 0.03f, true, 0.5f);
+    CHECK(rect->filled());
+    CHECK_NEAR(rect.get_width(), 2.0, 1e-3);
+    CHECK_NEAR(rect.get_height(), 2.0, 1e-3);
+    CHECK_NEAR(rect->color().a, 0.5, 1e-5);                      // 填充 alpha = color.a × fill_opacity
+    CHECK_NEAR(rect->stroke_color().a, 1.0, 1e-5);
+    CHECK_NEAR(rect.get_center().x, axes.point(0.5, 0.5).x, 1e-3);
+
+    // 函数图像：x² 超出 y ≤ 2 的部分被裁掉（在 x = ±√2 处截断）
+    auto parab = axes.plot_function([](double x) { return x * x; }, -3.0, 3.0, BLUE, 0.04f, 400);
+    CHECK(static_cast<bool>(parab));
+    CHECK_NEAR(parab.get_top().y, axes.point(0.0, 2.0).y, 0.06);
+    CHECK_NEAR(parab.get_bottom().y, axes.point(0.0, 0.0).y, 0.06);
+    CHECK_NEAR(parab.get_width(), 2.0 * std::sqrt(2.0) * 2.0, 0.08);
+    // 1/x：渐近线附近断开，可见点都在 |x| ≥ 0.5 的两支上
+    auto hyper = axes.plot_function([](double x) { return 1.0 / x; }, -2.0, 2.0, RED, 0.04f, 400);
+    CHECK(static_cast<bool>(hyper));
+    Vec2 hlo, hhi;
+    CHECK(hyper->world_bounds(hlo, hhi));
+    CHECK_NEAR(hlo.x, axes.point(-2.0, 0.0).x, 0.06);
+    CHECK_NEAR(hhi.x, axes.point(2.0, 0.0).x, 0.06);
+    // 第一支（points_）在左半边：所有点的 x 都应 ≤ axes.point(-0.5, 0).x
+    for (const Vec2& p : hyper->world_points()) {
+        CHECK(p.x <= axes.point(-0.5, 0.0).x + 1e-3);
+    }
+    CHECK(!hyper->extra_paths().empty());                        // 右支作为附加路径
+    // NaN 区域：√(1−x²) 只在 [-1,1] 有定义
+    auto upper = axes.plot_function([](double x) { return std::sqrt(1.0 - x * x); }, -2.0, 2.0,
+                                    YELLOW, 0.04f, 400);
+    CHECK(upper.get_width() <= 4.02f);
+    CHECK_NEAR(upper.get_width(), 4.0, 0.06);
+
+    // 参数曲线（圆）
+    auto para = axes.plot_parametric([](double t) {
+        return Vec2{static_cast<float>(std::cos(t)), static_cast<float>(std::sin(t))};
+    }, 0.0, 2.0 * kPi, CYAN, 0.04f, 128);
+    CHECK_NEAR(para.get_center().x, axes.point(0.0, 0.0).x, 1e-2);
+    CHECK_NEAR(para.get_width(), 4.0, 0.06);
+    CHECK_NEAR(para.get_height(), 4.0, 0.06);
+
+    // 隐函数曲线：x² + y² = 1
+    auto implicit = axes.plot_implicit(
+        [](double x, double y) { return x * x + y * y - 1.0; }, ORANGE, 0.04f, 96);
+    CHECK(static_cast<bool>(implicit));
+    CHECK_NEAR(implicit.get_center().x, axes.point(0.0, 0.0).x, 0.12);
+    CHECK_NEAR(implicit.get_center().y, axes.point(0.0, 0.0).y, 0.12);
+    CHECK_NEAR(implicit.get_width(), 4.0, 0.2);
+    CHECK_NEAR(implicit.get_height(), 4.0, 0.2);
+
+    // 标签
+    auto label = axes.plot_label("A", 1.0, 2.0, 0.4f, WHITE);
+    CHECK(label.get_width() > 0.0f);
+    CHECK_NEAR(label->position().x, axes.point(1.0, 2.0).x, 1e-4);
+    CHECK_NEAR(label->position().y, axes.point(1.0, 2.0).y, 1e-4);
+
+    // 与 Scene 一起渲染一帧，确认返回对象可直接加入场景
+    Scene scene(240, 180, 30);
+    axes.add_axes_lines(WHITE, 0.02f).add_ticks(1.0, GREY, 0.06f).add_grid(1.0, DARK_GREY, 0.008f);
+    scene.add(std::make_shared<Axes>(axes));
+    scene.add(pt, seg, circle, tri, rect, parab, para, implicit, label);
+    scene.play(Create(parab, 0.4));
+    CHECK(scene.render_frame(kTmp + "/axes_plotting.png", 0.4));
+}
+
 }  // namespace
 
 int main() {
@@ -1074,5 +1301,7 @@ int main() {
     test_gsub_gpos();
     test_angle_objects();
     test_depth_buffer();
+    test_point_queries();
+    test_axes_plotting();
     return mathanim_test::summary("test_new_features");
 }

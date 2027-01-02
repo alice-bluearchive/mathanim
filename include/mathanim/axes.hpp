@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "mathanim/mobject.hpp"
@@ -38,6 +39,64 @@ public:
     float x_max() const { return x_max_; }
     float y_min() const { return y_min_; }
     float y_max() const { return y_max_; }
+
+    /// 1 个数学单位对应的世界长度（x / y 方向可能不同）
+    float unit_x() const {
+        return (x_max_ - x_min_) > 1e-9f ? width_ / (x_max_ - x_min_) : 1.0f;
+    }
+    float unit_y() const {
+        return (y_max_ - y_min_) > 1e-9f ? height_ / (y_max_ - y_min_) : 1.0f;
+    }
+
+    // ---- 坐标系上的作图辅助（参数全是数学坐标；返回的对象已按 axes 当前位置定位）----
+    /// 返回的对象与 axes 相互独立：移动 axes 不会带着已画出的图形走。
+
+    /// 点：(x, y) 处的圆点（Dot）
+    MobjectHandle plot_point(double x, double y, const Color& color = WHITE,
+                             float radius = 0.075f) const;
+    /// 一组点：Group，子对象依次为 Dot
+    MobjectHandle plot_points(const std::vector<Vec2>& points, const Color& color = WHITE,
+                              float radius = 0.075f) const;
+    /// 线段：(x1, y1) → (x2, y2)
+    MobjectHandle plot_segment(double x1, double y1, double x2, double y2,
+                               const Color& color = WHITE, float width = 0.04f) const;
+    /// 过两点的直线：自动裁剪到坐标系矩形范围（两点重合或在范围外返回空句柄）
+    MobjectHandle plot_line(double x1, double y1, double x2, double y2,
+                            const Color& color = WHITE, float width = 0.04f) const;
+    /// 箭头：(x1, y1) → (x2, y2)
+    MobjectHandle plot_arrow(double x1, double y1, double x2, double y2,
+                             const Color& color = YELLOW, float width = 0.046f) const;
+    /// 向量：从原点 (0, 0) 指向 (x, y) 的箭头
+    MobjectHandle plot_vector(double x, double y, const Color& color = YELLOW,
+                              float width = 0.046f) const {
+        return plot_arrow(0.0, 0.0, x, y, color, width);
+    }
+    /// 圆：圆心 (cx, cy)、半径 r（数学单位；按 x / y 各自的单位换算，非等比例轴也正确）
+    MobjectHandle plot_circle(double cx, double cy, double r, const Color& color = BLUE,
+                              float width = 0.04f, bool filled = false,
+                              int samples = 96) const;
+    /// 多边形：顶点为数学坐标（自动闭合）
+    MobjectHandle plot_polygon(const std::vector<Vec2>& vertices, const Color& color = BLUE,
+                               float width = 0.04f, bool filled = false) const;
+    /// 矩形区域：(x0, y0)-(x1, y1)，默认半透明填充
+    MobjectHandle plot_rectangle(double x0, double y0, double x1, double y1,
+                                 const Color& color = BLUE, float width = 0.03f,
+                                 bool filled = true, float fill_opacity = 0.25f) const;
+    /// 函数图像 y = f(x)，只画 x ∈ [x0, x1] 且在坐标系范围内的部分（出界/跳跃自动断开）
+    MobjectHandle plot_function(std::function<double(double)> f, double x0, double x1,
+                                const Color& color = BLUE, float width = 0.04f,
+                                int samples = 256) const;
+    /// 参数曲线 (x(t), y(t))，t ∈ [t0, t1]（落在坐标系范围外的部分裁剪）
+    MobjectHandle plot_parametric(std::function<Vec2(double)> f, double t0, double t1,
+                                  const Color& color = BLUE, float width = 0.04f,
+                                  int samples = 256) const;
+    /// 隐函数 / 方程 f(x, y) = level 的曲线（在整个坐标系范围内提取等值线）
+    MobjectHandle plot_implicit(std::function<double(double, double)> f,
+                                const Color& color = BLUE, float width = 0.04f,
+                                int samples = 96, double level = 0.0) const;
+    /// 文字标签：放在数学坐标 (x, y)（基线锚点，水平居中）
+    MobjectHandle plot_label(const std::string& text, double x, double y,
+                             float font_size = 0.35f, const Color& color = WHITE) const;
 
     std::unique_ptr<Mobject> clone() const override;
 

@@ -314,6 +314,96 @@ bool Mobject::world_bounds(Vec2& lo, Vec2& hi) const {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Mobject 查询：包围盒关键点 / 路径上的点
+// ---------------------------------------------------------------------------
+
+Vec2 Mobject::get_center() const {
+    Vec2 lo, hi;
+    if (!world_bounds(lo, hi)) return position_;
+    return Vec2{0.5f * (lo.x + hi.x), 0.5f * (lo.y + hi.y)};
+}
+
+float Mobject::get_width() const {
+    Vec2 lo, hi;
+    if (!world_bounds(lo, hi)) return 0.0f;
+    return hi.x - lo.x;
+}
+
+float Mobject::get_height() const {
+    Vec2 lo, hi;
+    if (!world_bounds(lo, hi)) return 0.0f;
+    return hi.y - lo.y;
+}
+
+Vec2 Mobject::get_left() const {
+    Vec2 lo, hi;
+    world_bounds(lo, hi);
+    return Vec2{lo.x, 0.5f * (lo.y + hi.y)};
+}
+
+Vec2 Mobject::get_right() const {
+    Vec2 lo, hi;
+    world_bounds(lo, hi);
+    return Vec2{hi.x, 0.5f * (lo.y + hi.y)};
+}
+
+Vec2 Mobject::get_top() const {
+    Vec2 lo, hi;
+    world_bounds(lo, hi);
+    return Vec2{0.5f * (lo.x + hi.x), hi.y};
+}
+
+Vec2 Mobject::get_bottom() const {
+    Vec2 lo, hi;
+    world_bounds(lo, hi);
+    return Vec2{0.5f * (lo.x + hi.x), lo.y};
+}
+
+Vec2 Mobject::get_corner(const Vec2& direction) const {
+    Vec2 lo, hi;
+    world_bounds(lo, hi);
+    const float cx = 0.5f * (lo.x + hi.x);
+    const float cy = 0.5f * (lo.y + hi.y);
+    const float x = direction.x > 1e-6f ? hi.x : (direction.x < -1e-6f ? lo.x : cx);
+    const float y = direction.y > 1e-6f ? hi.y : (direction.y < -1e-6f ? lo.y : cy);
+    return Vec2{x, y};
+}
+
+Vec2 Mobject::get_start() const {
+    const std::vector<Vec2> pts = world_points();
+    return pts.empty() ? get_center() : pts.front();
+}
+
+Vec2 Mobject::get_end() const {
+    const std::vector<Vec2> pts = world_points();
+    return pts.empty() ? get_center() : pts.back();
+}
+
+Vec2 Mobject::point_from_proportion(float alpha) const {
+    const std::vector<Vec2> pts = world_points();
+    if (pts.empty()) return get_center();
+    if (pts.size() == 1) return pts.front();
+
+    const float a = std::clamp(alpha, 0.0f, 1.0f);
+    std::vector<float> cum(pts.size(), 0.0f);
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+        cum[i] = cum[i - 1] + (pts[i] - pts[i - 1]).length();
+    }
+    const float total = cum.back();
+    if (total <= 1e-6f) return pts.front();
+
+    const float target = total * a;
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+        if (cum[i] >= target) {
+            const float seg = cum[i] - cum[i - 1];
+            const float t = seg > 1e-9f ? (target - cum[i - 1]) / seg : 0.0f;
+            return lerp(pts[i - 1], pts[i], t);
+        }
+    }
+    return pts.back();
+}
+
 Mobject& Mobject::add_updater(Updater fn, int index) {
     if (!fn) return *this;
     if (index < 0 || static_cast<std::size_t>(index) >= updaters_.size()) {

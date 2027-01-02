@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 #include "mathanim/text.hpp"
 
@@ -109,6 +110,237 @@ std::unique_ptr<Mobject> Axes::clone() const {
     auto a = std::make_unique<Axes>(x_min_, x_max_, y_min_, y_max_, width_, height_);
     a->copy_state_from(*this);
     return a;
+}
+
+// ---------------------------------------------------------------------------
+// Axes 作图辅助：参数用数学坐标，返回已按 axes.position() 定位的世界坐标对象
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// Liang–Barsky：把线段 (x0,y0)-(x1,y1) 裁剪到矩形；返回 false 表示完全在范围外
+bool clip_segment_rect(double x0, double y0, double x1, double y1, double xmin, double xmax,
+                       double ymin, double ymax, double& ax, double& ay, double& bx, double& by) {
+    double t0 = 0.0, t1 = 1.0;
+    const double dx = x1 - x0;
+    const double dy = y1 - y0;
+    const double p[4] = {-dx, dx, -dy, dy};
+    const double q[4] = {x0 - xmin, xmax - x0, y0 - ymin, ymax - y0};
+    for (int i = 0; i < 4; ++i) {
+        if (std::fabs(p[i]) < 1e-12) {
+            if (q[i] < 0.0) return false;
+        } else {
+            const double r = q[i] / p[i];
+            if (p[i] < 0.0) {
+                if (r > t1) return false;
+                if (r > t0) t0 = r;
+            } else {
+                if (r < t0) return false;
+                if (r < t1) t1 = r;
+            }
+        }
+    }
+    ax = x0 + t0 * dx;
+    ay = y0 + t0 * dy;
+    bx = x0 + t1 * dx;
+    by = y0 + t1 * dy;
+    return true;
+}
+
+/// 把裁剪后的可见线段（数学坐标）接成折线并映射成世界坐标 PathMobject：
+/// 第一段放主路径（Create 可沿它生长），其余分段放 extra_paths_
+MobjectHandle make_clipped_path(const Axes& axes, const std::vector<std::pair<Vec2, Vec2>>& segs,
+                                const Color& color, float width) {
+    std::vector<std::vector<Vec2>> polys;
+    for (const auto& seg : segs) {
+        if (polys.empty() || (polys.back().back() - seg.first).length() > 1e-4f) {
+            polys.push_back({seg.first, seg.second});
+        } else {
+            polys.back().push_back(seg.second);
+        }
+    }
+    auto path = std::make_shared<PathMobject>();
+    path->set_fill(false).set_stroke(color, width);
+    if (polys.empty()) return MobjectHandle(path);
+    auto to_world = [&axes](const std::vector<Vec2>& poly) {
+        std::vector<Vec2> out;
+        out.reserve(poly.size());
+        for (const Vec2& p : poly) out.push_back(axes.point(p.x, p.y));
+        return out;
+    };
+    path->set_points(to_world(polys.front()));
+    for (std::size_t i = 1; i < polys.size(); ++i) path->add_extra_path(to_world(polys[i]));
+    return MobjectHandle(path);
+}
+
+}  // namespace
+
+MobjectHandle Axes::plot_point(double x, double y, const Color& color, float radius) const {
+    auto dot = std::make_shared<Dot>(radius);
+    dot->move_to(point(x, y));
+    dot->set_color(color);
+    return MobjectHandle(dot);
+}
+
+MobjectHandle Axes::plot_points(const std::vector<Vec2>& points, const Color& color,
+                                float radius) const {
+    auto group = std::make_shared<Group>();
+    for (const Vec2& p : points) {
+        auto dot = std::make_shared<Dot>(radius);
+        dot->move_to(point(p.x, p.y));
+        dot->set_color(color);
+        group->add(dot);
+    }
+    return MobjectHandle(group);
+}
+
+MobjectHandle Axes::plot_segment(double x1, double y1, double x2, double y2,
+                                 const Color& color, float width) const {
+    auto line = std::make_shared<Line>(point(x1, y1), point(x2, y2));
+    line->set_fill(false).set_stroke(color, width);
+    return MobjectHandle(line);
+}
+
+MobjectHandle Axes::plot_line(double x1, double y1, double x2, double y2, const Color& color,
+                              float width) const {
+    const double dx = x2 - x1;
+    const double dy = y2 - y1;
+    if (std::hypot(dx, dy) < 1e-9) return MobjectHandle();
+    // 两点确定一条无限直线：先把线段向两端大幅延长，再裁剪到坐标系矩形
+    const double k = 1e4;
+    double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
+    if (!clip_segment_rect(x1 - dx * k, y1 - dy * k, x2 + dx * k, y2 + dy * k, x_min_, x_max_,
+                           y_min_, y_max_, ax, ay, bx, by)) {
+        return MobjectHandle();
+    }
+    if (std::hypot(bx - ax, by - ay) < 1e-6) return MobjectHandle();
+    auto line = std::make_shared<Line>(point(ax, ay), point(bx, by));
+    line->set_fill(false).set_stroke(color, width);
+    return MobjectHandle(line);
+}
+
+MobjectHandle Axes::plot_arrow(double x1, double y1, double x2, double y2, const Color& color,
+                               float width) const {
+    auto arrow = std::make_shared<Arrow>(point(x1, y1), point(x2, y2));
+    arrow->set_fill(false).set_stroke(color, width);
+    return MobjectHandle(arrow);
+}
+
+MobjectHandle Axes::plot_circle(double cx, double cy, double r, const Color& color, float width,
+                                bool filled, int samples) const {
+    const int n = std::max(8, samples);
+    auto path = std::make_shared<PathMobject>();
+    std::vector<Vec2> pts;
+    pts.reserve(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        const double a = 2.0 * PI * static_cast<double>(i) / static_cast<double>(n);
+        pts.push_back(point(cx + r * std::cos(a), cy + r * std::sin(a)));
+    }
+    path->set_points(std::move(pts));
+    path->set_fill(filled).set_stroke(color, width);
+    if (filled) path->set_color(color);
+    return MobjectHandle(path);
+}
+
+MobjectHandle Axes::plot_polygon(const std::vector<Vec2>& vertices, const Color& color,
+                                 float width, bool filled) const {
+    auto path = std::make_shared<PathMobject>();
+    std::vector<Vec2> pts;
+    pts.reserve(vertices.size());
+    for (const Vec2& v : vertices) pts.push_back(point(v.x, v.y));
+    path->set_points(std::move(pts));
+    path->set_fill(filled).set_stroke(color, width);
+    if (filled) path->set_color(color);
+    return MobjectHandle(path);
+}
+
+MobjectHandle Axes::plot_rectangle(double x0, double y0, double x1, double y1,
+                                   const Color& color, float width, bool filled,
+                                   float fill_opacity) const {
+    const double xa = std::min(x0, x1);
+    const double xb = std::max(x0, x1);
+    const double ya = std::min(y0, y1);
+    const double yb = std::max(y0, y1);
+    auto path = std::make_shared<PathMobject>();
+    path->set_points({point(xa, ya), point(xb, ya), point(xb, yb), point(xa, yb)});
+    Color fill = color;
+    fill.a = color.a * std::clamp(fill_opacity, 0.0f, 1.0f);
+    path->set_color(fill).set_fill(filled).set_stroke(color, width);
+    return MobjectHandle(path);
+}
+
+MobjectHandle Axes::plot_function(std::function<double(double)> f, double x0, double x1,
+                                  const Color& color, float width, int samples) const {
+    if (!f) return MobjectHandle();
+    const int n = std::max(2, samples);
+    const double xa = std::max<double>(x0, x_min_);
+    const double xb = std::min<double>(x1, x_max_);
+    if (!(xb > xa)) return MobjectHandle();
+
+    const double jump_limit = 4.0 * (y_max_ - y_min_);
+    std::vector<std::pair<Vec2, Vec2>> segs;
+    double prev_x = xa;
+    double prev_y = f(xa);
+    for (int i = 1; i < n; ++i) {
+        const double x =
+            xa + (xb - xa) * static_cast<double>(i) / static_cast<double>(n - 1);
+        const double y = f(x);
+        // 非有限值或相邻采样跨度过大（渐近线 / 间断）时断开
+        if (std::isfinite(prev_y) && std::isfinite(y) && std::fabs(y - prev_y) <= jump_limit) {
+            double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
+            if (clip_segment_rect(prev_x, prev_y, x, y, x_min_, x_max_, y_min_, y_max_, ax, ay,
+                                  bx, by)) {
+                segs.push_back({Vec2{static_cast<float>(ax), static_cast<float>(ay)},
+                                Vec2{static_cast<float>(bx), static_cast<float>(by)}});
+            }
+        }
+        prev_x = x;
+        prev_y = y;
+    }
+    return make_clipped_path(*this, segs, color, width);
+}
+
+MobjectHandle Axes::plot_parametric(std::function<Vec2(double)> f, double t0, double t1,
+                                    const Color& color, float width, int samples) const {
+    if (!f) return MobjectHandle();
+    const int n = std::max(2, samples);
+    std::vector<std::pair<Vec2, Vec2>> segs;
+    Vec2 prev = f(t0);
+    for (int i = 1; i < n; ++i) {
+        const double t =
+            t0 + (t1 - t0) * static_cast<double>(i) / static_cast<double>(n - 1);
+        const Vec2 cur = f(t);
+        const bool ok = std::isfinite(prev.x) && std::isfinite(prev.y) &&
+                        std::isfinite(cur.x) && std::isfinite(cur.y);
+        if (ok) {
+            double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
+            if (clip_segment_rect(prev.x, prev.y, cur.x, cur.y, x_min_, x_max_, y_min_, y_max_,
+                                  ax, ay, bx, by)) {
+                segs.push_back({Vec2{static_cast<float>(ax), static_cast<float>(ay)},
+                                Vec2{static_cast<float>(bx), static_cast<float>(by)}});
+            }
+        }
+        prev = cur;
+    }
+    return make_clipped_path(*this, segs, color, width);
+}
+
+MobjectHandle Axes::plot_implicit(std::function<double(double, double)> f, const Color& color,
+                                  float width, int samples, double level) const {
+    if (!f) return MobjectHandle();
+    const int n = std::max(2, samples);
+    auto curve = std::make_shared<ImplicitCurve>(ImplicitCurve::from_function(
+        *this, std::move(f), n, n, color, width, level));
+    curve->move_to(position_);  // from_function 用的是不含 axes 位置的 to_screen
+    return MobjectHandle(curve);
+}
+
+MobjectHandle Axes::plot_label(const std::string& text, double x, double y, float font_size,
+                               const Color& color) const {
+    auto label = std::make_shared<Text>(text, font_size);
+    label->set_color(color);
+    label->move_to(point(x, y));
+    return MobjectHandle(label);
 }
 
 // ---------------------------------------------------------------------------
