@@ -1,7 +1,7 @@
 # 云端 Linux 代理提示词（构建 / 测试 / 打包 / 发布）
 
 > 适用对象：已有 `mathanim` 仓库的 Linux 云端代理；**第一步必须先同步到最新提交 `c4a8ffd`**（旧工作区还没有最近几轮新增代码）。
-> 当前版本 v0.1.0；目标产物：含本轮全部新增能力的 `dist/mathanim-0.1.0-linux-x86_64.tar.gz` 与 `dist/mathanim_0.1.0_amd64.deb`，并覆盖上传到 GitHub Release `v0.1.0`。
+> 当前版本 v0.2.0；目标产物：含本轮全部新增能力的 `dist/mathanim-0.2.0-linux-x86_64.tar.gz` 与 `dist/mathanim_0.2.0_amd64.deb`，并覆盖上传到 GitHub Release `v0.2.0`。
 
 ## 0. 环境依赖
 
@@ -114,30 +114,30 @@ cmake --build build/downstream
 rm -rf dist
 cpack -G "TGZ;DEB" --config build/CPackConfig.cmake -B dist
 ls -lh dist/
-sha256sum dist/mathanim-0.1.0-linux-x86_64.tar.gz dist/mathanim_0.1.0_amd64.deb
+sha256sum dist/mathanim-0.2.0-linux-x86_64.tar.gz dist/mathanim_0.2.0_amd64.deb
 ```
 
 验收：
 - 两个文件都生成且大小非 0（TGZ 约 1–3 MB，DEB 约 1–3 MB）。
-- DEB 信息正确：`dpkg-deb -I dist/mathanim_0.1.0_amd64.deb`，确认包名 `mathanim`、版本 `0.1.0`、
+- DEB 信息正确：`dpkg-deb -I dist/mathanim_0.2.0_amd64.deb`，确认包名 `mathanim`、版本 `0.2.0`、
   安装路径含 `/usr/lib/libmathanim.so*`、`/usr/include/mathanim/*.hpp`、`/usr/share/mathanim/fonts/*.ttf`、
   `/usr/lib/cmake/mathanim/*.cmake`。
 - 头文件抽查：解包 TGZ 确认 `include/mathanim/axes.hpp` 里有 `plot_implicit`、`shapes.hpp` 里有 `BraceText`。
-- TGZ 解包检查：`tar tzf dist/mathanim-0.1.0-linux-x86_64.tar.gz | head -30`。
+- TGZ 解包检查：`tar tzf dist/mathanim-0.2.0-linux-x86_64.tar.gz | head -30`。
 - 若 `DEB` 报缺 `dpkg-deb`，安装 `dpkg-dev` 后重跑 `cpack`。
 
-## 5. 发布到 GitHub Release（v0.1.0）
+## 5. 发布到 GitHub Release（v0.2.0）
 
 优先使用 `gh` CLI（需 `GH_TOKEN` 或已登录，具备 `repo` 写权限）。
 **云端只上传刚生成的 Linux 两个包**；Windows MSI 由本地维护者另行上传，云端没有该文件：
 
 ```bash
-sha256sum dist/mathanim-0.1.0-linux-x86_64.tar.gz \
-          dist/mathanim_0.1.0_amd64.deb > dist/SHA256SUMS.linux
-gh release view v0.1.0 || gh release create v0.1.0 --title "mathanim v0.1.0" --notes "Linux + Windows packages"
-gh release upload v0.1.0 \
-  dist/mathanim-0.1.0-linux-x86_64.tar.gz \
-  dist/mathanim_0.1.0_amd64.deb \
+sha256sum dist/mathanim-0.2.0-linux-x86_64.tar.gz \
+          dist/mathanim_0.2.0_amd64.deb > dist/SHA256SUMS.linux
+gh release view v0.2.0  # Windows MSI 已由本地先行上传，勿重复创建
+gh release upload v0.2.0 \
+  dist/mathanim-0.2.0-linux-x86_64.tar.gz \
+  dist/mathanim_0.2.0_amd64.deb \
   dist/SHA256SUMS.linux \
   --clobber
 ```
@@ -146,9 +146,9 @@ gh release upload v0.1.0 \
 ```bash
 # 1) 查 release 的 upload_url
 curl -s -H "Authorization: Bearer $GH_TOKEN" \
-  https://api.github.com/repos/alice-bluearchive/mathanim/releases/tags/v0.1.0
+  https://api.github.com/repos/alice-bluearchive/mathanim/releases/tags/v0.2.0
 # 2) 逐个上传资产（upload_url 去掉 {?name,label} 模板，追加 ?name=文件名）
-for f in dist/mathanim-0.1.0-linux-x86_64.tar.gz dist/mathanim_0.1.0_amd64.deb \
+for f in dist/mathanim-0.2.0-linux-x86_64.tar.gz dist/mathanim_0.2.0_amd64.deb \
          dist/SHA256SUMS.linux; do
   curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" \
        -H "Content-Type: application/octet-stream" \
@@ -172,7 +172,7 @@ done
 3. `MATHANIM_QUIET=1 ./build/test_new_features` 末尾的 `718 checks, 0 failure(s)`；
 4. `ls -lh dist/` 与 `sha256sum` 输出；
 5. `dpkg-deb -I` 摘要（Package / Version / Architecture / Installed-Size）；
-6. GitHub Release `v0.1.0` 的页面 URL 与已上传资产文件名列表；
+6. GitHub Release `v0.2.0` 的页面 URL 与已上传资产文件名列表；
 7. 若跑了 Python 3D 绑定验证：输出 `python 3d binding OK` 与生成的文件路径；
 8. 若任何步骤失败：失败命令、完整错误输出、已完成的步骤。
 
