@@ -402,6 +402,30 @@ ContourGroup make_bar(float x0, float y0, float x1, float y1) {
     return g;
 }
 
+/// 把一组轮廓按 x <= xc 裁掉右边部分（Sutherland–Hodgman 半平面裁剪）。
+/// 用于 Write 动画里横线（分数线/根号横杠/上划线）从左往右"画出来"。
+ContourGroup clip_group_right(const ContourGroup& g, float xc) {
+    ContourGroup out;
+    for (const auto& c : g) {
+        std::vector<Vec2> r;
+        r.reserve(c.size() + 2);
+        const std::size_t n = c.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            const Vec2& a = c[i];
+            const Vec2& b = c[(i + 1) % n];
+            const bool a_in = a.x <= xc;
+            const bool b_in = b.x <= xc;
+            if (a_in) r.push_back(a);
+            if (a_in != b_in) {
+                const float t = (xc - a.x) / (b.x - a.x);
+                r.push_back(Vec2{xc, a.y + (b.y - a.y) * t});
+            }
+        }
+        if (r.size() >= 3) out.push_back(std::move(r));
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // 排版盒模型
 // ---------------------------------------------------------------------------
@@ -2002,9 +2026,9 @@ Box layout_fraction(const FontSet& fonts, const Node& node, float size) {
 
     Box out;
     append_shifted(out, num, Vec2{pad + offset, num_shift});
-    append_shifted(out, den, Vec2{pad + offset_den, den_shift});
-    // 分数线
+    // 分数线：放在分子与分母之间，Write 逐组显出时阅读顺序更自然
     push_group(out, make_bar(pad, axis - rule * 0.5f, pad + inner, axis + rule * 0.5f), "bar:frac");
+    append_shifted(out, den, Vec2{pad + offset_den, den_shift});
 
     out.width = inner + pad * 2.0f;
     out.height = num_shift + num.height;
@@ -2070,9 +2094,12 @@ Box layout_radical(const FontSet& fonts, const Node& node, float size) {
     // 被开方数
     append_shifted(out, body, Vec2{sign_w + gap, 0.0f});
 
-    // 横杠：压在内容上方，单独一组（不会被 even-odd 挖掉）
+    // 横杠：压在内容上方，单独一组（不会被 even-odd 挖掉）。
+    // 左端向左压过根号字形的钩尖，把横杠和根号连成一体（否则中间会有一道缝）；
+    // 右端略超出被开方数一点，贴近 TeX 的排印习惯。
     const float bar_h = 0.045f * size;
-    push_group(out, make_bar(sign_w + gap, top - bar_h, sign_w + gap + body.width, top),
+    const float bar_x0 = std::max(0.0f, sign_w - 0.06f * size);
+    push_group(out, make_bar(bar_x0, top - bar_h, sign_w + gap + body.width + 0.03f * size, top),
                "sqrt:bar");
 
     float out_h = top;
@@ -3163,7 +3190,9 @@ MathText& MathText::set_alignment(TextAlign align) {
 }
 
 /// MathText 的"逐段写出"：按绘制区间 [draw_start, draw_progress] 切出轮廓组
-/// （数学排版里每组基本对应一个符号/分数线，所以效果接近逐符号写出）
+/// （数学排版里每组基本对应一个符号/分数线，所以效果接近逐符号写出）。
+/// 横线类组（键含 "bar"：分数线 / 根号横杠 / \vec / \overline）不整条闪现，
+/// 而是按本组的局部进度从左往右"画出来"。
 std::vector<ContourGroup> MathText::fill_groups() const {
     if (groups_.empty()) return groups_;
     const float lo = std::clamp(draw_start_, 0.0f, 1.0f);
@@ -3178,7 +3207,27 @@ std::vector<ContourGroup> MathText::fill_groups() const {
 
     std::vector<ContourGroup> out;
     out.reserve(last - first);
-    for (std::size_t i = first; i < last; ++i) out.push_back(groups_[i]);
+    for (std::size_t i = first; i < last; ++i) {
+        // 本组在总进度里占 [i/total, (i+1)/total)，算出它自己的局部进度
+        const float g0 = static_cast<float>(i) / static_cast<float>(total);
+        const float g1 = static_cast<float>(i + 1) / static_cast<float>(total);
+        float local = (g1 > g0) ? (hi - g0) / (g1 - g0) : 1.0f;
+        local = std::clamp(local, 0.0f, 1.0f);
+        if (local <= 0.0f) continue;
+
+        const std::string& key =
+            i < group_keys_.size() ? group_keys_[i] : std::string();
+        if (local >= 0.999f || key.find("bar") == std::string::npos) {
+            out.push_back(groups_[i]);
+            continue;
+        }
+        // 横线：按局部进度从左往右裁剪
+        float mn_x = 0, mx_x = 0, mn_y = 0, mx_y = 0;
+        group_bounds(groups_[i], mn_x, mx_x, mn_y, mx_y);
+        const float xc = mn_x + (mx_x - mn_x) * local;
+        ContourGroup clipped = clip_group_right(groups_[i], xc);
+        if (!clipped.empty()) out.push_back(std::move(clipped));
+    }
     return out;
 }
 
