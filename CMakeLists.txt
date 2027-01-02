@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(mathanim VERSION 0.1.0 LANGUAGES CXX)
+project(mathanim VERSION 0.2.0 LANGUAGES CXX)
 
 # ---------------------------------------------------------------------------
 # 顶层构建脚本
